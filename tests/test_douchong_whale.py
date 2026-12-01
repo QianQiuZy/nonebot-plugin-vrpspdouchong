@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import nonebot
+import pytest
 from PIL import Image
 
 nonebot.init()
@@ -75,7 +76,7 @@ def test_danmaku_ratio_uses_total_and_one_decimal_place() -> None:
     assert format_danmaku_ratio(0, 0) == "-"
 
 
-def test_all_null_role_counts_hide_only_the_four_role_columns() -> None:
+def test_all_null_role_counts_hide_only_the_four_role_columns(monkeypatch) -> None:
     row = _row(
         {"status": "unavailable"},
         {
@@ -89,13 +90,11 @@ def test_all_null_role_counts_hide_only_the_four_role_columns() -> None:
 
     assert has_danmaku_data([row])
     assert not has_danmaku_role_data([row])
-    assert build_secondary_headers([row], show_monthly_details=True) == (
+    rendered = []
+    monkeypatch.setattr(_douchong_table, "render_table_image", rendered.append)
+    render_table_images("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
+    assert rendered[2].headers == (
         "主播名称",
-        "舰长",
-        "提督",
-        "总督",
-        "粉丝团",
-        "月付费数",
         "弹幕总数",
         "表情包数",
         "top1",
@@ -105,7 +104,7 @@ def test_all_null_role_counts_hide_only_the_four_role_columns() -> None:
     )
 
 
-def test_monthly_secondary_headers_include_both_top_ratio_groups() -> None:
+def test_monthly_secondary_headers_only_include_whale_top_ratios() -> None:
     row = _row(
         {"status": "live"},
         {"total": 100, "normal": 70, "captain": 20, "admiral": 8, "governor": 2},
@@ -118,16 +117,6 @@ def test_monthly_secondary_headers_include_both_top_ratio_groups() -> None:
         "总督",
         "粉丝团",
         "月付费数",
-        "top1",
-        "top5",
-        "top10",
-        "top1%",
-        "弹幕总数",
-        "表情包数",
-        "普通弹幕",
-        "舰长弹幕",
-        "提督弹幕",
-        "总督弹幕",
         "top1",
         "top5",
         "top10",
@@ -157,16 +146,12 @@ def test_null_guard_counts_hide_their_columns_independently() -> None:
         "提督",
         "粉丝团",
         "月付费数",
-        "弹幕总数",
-        "表情包数",
-        "top1",
-        "top5",
-        "top10",
-        "top1%",
     )
-    assert len(images) == 2
+    assert len(images) == 3
     secondary = Image.open(io.BytesIO(base64.b64decode(images[1])))
-    assert secondary.width == 1410
+    assert secondary.width == 690
+    danmaku = Image.open(io.BytesIO(base64.b64decode(images[2])))
+    assert danmaku.width == 1060
 
 
 def test_all_null_danmaku_fields_are_unavailable() -> None:
@@ -199,22 +184,50 @@ def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals(mon
 
     def capture(table):
         rendered.append(table)
-        return "image"
+        return table.title
 
     monkeypatch.setattr(_douchong_table, "render_table_image", capture)
-    assert render_table_images("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True) == ["image", "image"]
+    assert render_table_images("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True) == [
+        "VR斗虫（流水概览）", "VR斗虫（用户结构）", "VR斗虫（弹幕情况）",
+    ]
 
-    secondary = rendered[1]
-    assert len(secondary.headers) == len(secondary.widths)
-    assert all(len(row) == len(secondary.headers) for row in secondary.rows)
+    secondary, danmaku = rendered[1:]
+    for table in (secondary, danmaku):
+        assert len(table.headers) == len(table.widths)
+        assert all(len(row) == len(table.headers) for row in table.rows)
     first_whale_column = secondary.headers.index("top1")
-    suffixes = [[text for text, _ in row[first_whale_column:]] for row in secondary.rows]
-    whale_values = ["10.0%", "20.0%", "30.0%", "4.0%"]
-    assert suffixes == [
-        [*whale_values, "100", "12", "70.0%", "20.0%", "10.0%", "0.0%", "12.0%", "33.0%", "66.0%", "25.0%"],
-        [*whale_values, *(["-"] * 10)],
-        [*whale_values, "80", "0", *(["-"] * 8)],
-        [*whale_values, "50", *(["-"] * 9)],
+    for row in secondary.rows:
+        assert [text for text, _ in row[first_whale_column:]] == ["10.0%", "20.0%", "30.0%", "4.0%"]
+    assert danmaku.headers == (
+        "主播名称", "弹幕总数", "表情包数", "普通弹幕", "舰长弹幕", "提督弹幕", "总督弹幕",
+        "top1", "top5", "top10", "top1%",
+    )
+    assert [[text for text, _ in row[1:]] for row in danmaku.rows] == [
+        ["100", "12", "70.0%", "20.0%", "10.0%", "0.0%", "12.0%", "33.0%", "66.0%", "25.0%"],
+        ["-"] * 10,
+        ["80", "0", *(["-"] * 8)],
+        ["50", *(["-"] * 9)],
+    ]
+
+
+@pytest.mark.parametrize("whale_status", ["live", "unavailable"])
+def test_month_without_danmaku_omits_the_third_image(monkeypatch, whale_status) -> None:
+    rows = [
+        _row({"status": whale_status}, {"total": "0", "normal": 0}, danmaku_dependency={"top1": 0.5}),
+        _row({"status": whale_status}, {"total": None}),
+    ]
+    monkeypatch.setattr(_douchong_table, "render_table_image", lambda table: table.title)
+    assert render_table_images("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True) == [
+        "VR斗虫（流水概览）", "VR斗虫（用户结构）",
+    ]
+
+
+@pytest.mark.parametrize(("counts", "dependency"), [({"emoticon": 2}, None), (None, {"top1": 0.5})])
+def test_partial_archives_with_visible_danmaku_still_have_a_third_image(monkeypatch, counts, dependency) -> None:
+    row = _row({}, counts, danmaku_dependency=dependency)
+    monkeypatch.setattr(_douchong_table, "render_table_image", lambda table: table.title)
+    assert render_table_images("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True) == [
+        "VR斗虫（流水概览）", "VR斗虫（用户结构）", "VR斗虫（弹幕情况）",
     ]
 
 
@@ -269,7 +282,7 @@ def test_historical_primary_headers_and_image_hide_live_status() -> None:
     assert Image.open(io.BytesIO(base64.b64decode(images[0]))).width == 1950
 
 
-def test_monthly_render_splits_the_requested_columns_into_two_images() -> None:
+def test_monthly_render_splits_the_requested_columns_into_three_images() -> None:
     row = _row(
         {
             "status": "live",
@@ -304,9 +317,10 @@ def test_monthly_render_splits_the_requested_columns_into_two_images() -> None:
         "SC",
         "上舰",
     )
-    assert len(decoded) == 2
+    assert len(decoded) == 3
     assert decoded[0].width == 2100
-    assert decoded[1].width == 2590
+    assert decoded[1].width == 1310
+    assert decoded[2].width == 1620
     for image in decoded:
         bottom_strip = image.crop((0, image.height - 10, image.width, image.height))
         assert bottom_strip.getextrema() == ((255, 255), (255, 255), (255, 255), (255, 255))

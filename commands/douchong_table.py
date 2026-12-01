@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Final
 
 from ..toolkit import Color
@@ -23,14 +22,6 @@ _DANMAKU_ROLE_HEADERS: Final = ("普通弹幕", "舰长弹幕", "提督弹幕", 
 _DANMAKU_ROLE_FIELDS: Final = ("normal", "captain", "admiral", "governor")
 _DANMAKU_FIELDS: Final = ("total", "emoticon", *_DANMAKU_ROLE_FIELDS)
 _DANMAKU_ROLE_WIDTHS: Final = (140, 140, 140, 140)
-
-
-@dataclass(frozen=True, slots=True)
-class _SecondaryLayout:
-    guard_fields: tuple[str, ...]
-    show_whales: bool
-    show_danmaku: bool
-    show_danmaku_roles: bool
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
@@ -140,6 +131,15 @@ def has_danmaku_role_data(data_list: list[dict[str, Any]]) -> bool:
     )
 
 
+def _has_danmaku_activity(row: dict[str, Any]) -> bool:
+    danmaku = _danmaku(row)
+    if danmaku.get("total") is not None:
+        return _to_int(danmaku["total"]) > 0
+    # 旧数据可能缺少总数，但仍有可单独展示的表情包数量或弹幕前排占比。
+    dependency = _danmaku_dependency(row)
+    return _to_int(danmaku.get("emoticon")) > 0 or any(_to_float(dependency.get(field)) > 0 for field in _TOP_FIELDS)
+
+
 def _visible_guard_fields(data_list: list[dict[str, Any]]) -> tuple[str, ...]:
     return tuple(
         field
@@ -173,11 +173,6 @@ def build_secondary_headers(
     if not show_monthly_details:
         return tuple(headers)
     if has_whale_dependency_data(data_list):
-        headers.extend(_TOP_HEADERS)
-    if has_danmaku_data(data_list):
-        headers.extend(_DANMAKU_COUNT_HEADERS)
-        if has_danmaku_role_data(data_list):
-            headers.extend(_DANMAKU_ROLE_HEADERS)
         headers.extend(_TOP_HEADERS)
     return tuple(headers)
 
@@ -269,18 +264,18 @@ def _danmaku_cells(row: dict[str, Any], *, show_roles: bool) -> list[str]:
 
 def _secondary_rows(
     data_list: list[dict[str, Any]],
-    layout: _SecondaryLayout,
+    guard_fields: tuple[str, ...],
+    *,
+    show_whales: bool,
 ) -> list[list[Cell]]:
     rows: list[list[Cell]] = []
     for row in data_list:
         cells = [str(row.get("anchor_name", ""))]
-        cells.extend(format_count(row.get(field)) for field in layout.guard_fields)
+        cells.extend(format_count(row.get(field)) for field in guard_fields)
         cells.extend((format_count(row.get("fans_count")), str(_to_int(row.get("payer_count")))))
-        if layout.show_whales:
+        if show_whales:
             whale = _whale_dependency(row)
             cells.extend(format_dependency_ratio(whale.get(field)) for field in _TOP_FIELDS)
-        if layout.show_danmaku:
-            cells.extend(_danmaku_cells(row, show_roles=layout.show_danmaku_roles))
         rows.append([(cell, Color.BLACK) for cell in cells])
     return rows
 
@@ -308,33 +303,42 @@ def render_table_images(
         return [primary_image]
 
     show_whales = has_whale_dependency_data(prepared)
-    show_danmaku = has_danmaku_data(prepared)
-    if not show_whales and not show_danmaku:
+    if not show_whales and not has_danmaku_data(prepared):
         return [primary_image]
 
     guard_fields = _visible_guard_fields(prepared)
-    show_danmaku_roles = has_danmaku_role_data(prepared)
-    layout = _SecondaryLayout(guard_fields, show_whales, show_danmaku, show_danmaku_roles)
     secondary_headers = build_secondary_headers(prepared, show_monthly_details=show_monthly_details)
     secondary_widths = [300]
     secondary_widths.extend(width for field, _header, width in _GUARD_COLUMNS if field in guard_fields)
     secondary_widths.extend(_SECONDARY_FIXED_WIDTHS)
     if show_whales:
         secondary_widths.extend(_TOP_WIDTHS)
-    if show_danmaku:
-        secondary_widths.extend(_DANMAKU_COUNT_WIDTHS)
-        if show_danmaku_roles:
-            secondary_widths.extend(_DANMAKU_ROLE_WIDTHS)
-        secondary_widths.extend(_TOP_WIDTHS)
-    return [
-        primary_image,
-        render_table_image(TableRender(
-            title=f"{title}（用户结构）",
-            period_display=period_display,
-            query_source_text=query_source_text,
-            headers=secondary_headers,
-            widths=tuple(secondary_widths),
-            rows=_secondary_rows(prepared, layout),
-            total_row=None,
-        )),
-    ]
+    secondary_image = render_table_image(TableRender(
+        title=f"{title}（用户结构）",
+        period_display=period_display,
+        query_source_text=query_source_text,
+        headers=secondary_headers,
+        widths=tuple(secondary_widths),
+        rows=_secondary_rows(prepared, guard_fields, show_whales=show_whales),
+        total_row=None,
+    ))
+    if not any(_has_danmaku_activity(row) for row in prepared):
+        return [primary_image, secondary_image]
+
+    show_roles = has_danmaku_role_data(prepared)
+    role_headers = _DANMAKU_ROLE_HEADERS if show_roles else ()
+    role_widths = _DANMAKU_ROLE_WIDTHS if show_roles else ()
+    danmaku_rows = []
+    for row in prepared:
+        cells = [str(row.get("anchor_name", "")), *_danmaku_cells(row, show_roles=show_roles)]
+        danmaku_rows.append([(cell, Color.BLACK) for cell in cells])
+    danmaku_image = render_table_image(TableRender(
+        title=f"{title}（弹幕情况）",
+        period_display=period_display,
+        query_source_text=query_source_text,
+        headers=("主播名称", *_DANMAKU_COUNT_HEADERS, *role_headers, *_TOP_HEADERS),
+        widths=(300, *_DANMAKU_COUNT_WIDTHS, *role_widths, *_TOP_WIDTHS),
+        rows=danmaku_rows,
+        total_row=None,
+    ))
+    return [primary_image, secondary_image, danmaku_image]

@@ -128,7 +128,8 @@ def test_forward_nodes_reference_preuploaded_messages_for_napcat(tmp_path: Path,
     anyio.run(run)
 
 
-def test_douchong_sends_both_charts_as_one_forward_message(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("charts", [["chart-1", "chart-2"], ["chart-1", "chart-2", "chart-3"]])
+def test_douchong_sends_charts_in_order_as_one_forward_message(tmp_path: Path, monkeypatch, charts) -> None:
     forwarded: list[tuple[str, list[Path], str]] = []
 
     def save_image(
@@ -162,14 +163,14 @@ def test_douchong_sends_both_charts_as_one_forward_message(tmp_path: Path, monke
             _Event(),
             title="VR斗虫",
             period_display="2026-09",
-            images=["chart-1", "chart-2"],
+            images=charts,
         )
 
     anyio.run(run)
 
     assert len(forwarded) == 1
     assert forwarded[0][0] == "VR斗虫"
-    assert [path.read_text() for path in forwarded[0][1]] == ["chart-1", "chart-2"]
+    assert [path.read_text() for path in forwarded[0][1]] == charts
     assert forwarded[0][2] == "张"
 
 

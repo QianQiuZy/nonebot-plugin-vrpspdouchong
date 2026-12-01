@@ -29,7 +29,9 @@ def render_table_image(table: TableRender) -> str:
     _ = pic.set_pos(20, 30).draw_text(table.title, [Color.BLACK])
     now = timestamp_format(int(time.time()), "%Y-%m-%d %H:%M:%S")
     _ = pic.set_pos(20, 90).draw_text(now, [Color.GRAY])
-    _ = pic.set_pos(320, 90).draw_text("数据为每月1号开始统计，月底归档。", [Color.GRAY])
+    # 窄表给归档说明单独留一行，避免文字超出右边缘。
+    note_position = (320, 90) if table_width >= 840 else (20, 60)
+    _ = pic.draw_text("数据为每月1号开始统计，月底归档。", [Color.GRAY], xy=note_position)
     _ = pic.set_pos(20, 120).draw_text(table.query_source_text, [Color.GRAY])
     _ = pic.set_pos(20, 150).draw_text(f"统计周期：{table.period_display}", [Color.GRAY])
     current_y = 190
