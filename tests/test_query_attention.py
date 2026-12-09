@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 import importlib
 import importlib.util
-import io
 import sys
 from pathlib import Path
 
@@ -11,7 +9,6 @@ import anyio
 import httpx
 import nonebot
 import pytest
-from PIL import Image
 
 nonebot.init()
 
@@ -92,18 +89,27 @@ def test_query_keeps_unavailable_attention_rows_for_dash_rendering(monkeypatch) 
     assert [row[1] for row in rows] == [148431, 0, None]
 
 
-def test_attention_image_footer_stays_inside_opaque_canvas() -> None:
-    image_b64 = query.render_attention_image(
+def test_attention_page_keeps_columns_and_fans_delta_row() -> None:
+    page = query.build_attention_page(
         anchor_name="主播A",
         room_id="1820703922",
         month_code="202609",
-        attention_rows=[_row("20260901", 100), _row("20260902", 120)],
+        attention_rows=[
+            ("20260901", 100, 1, None, 0, 50, None, 3),
+            _row("20260902", 0),
+            _row("20260903", 120),
+        ],
         query_source_text="测试",
     )
-    image = Image.open(io.BytesIO(base64.b64decode(image_b64)))
-    bottom_strip = image.crop((0, image.height - 10, image.width, image.height))
 
-    assert bottom_strip.getextrema() == ((255, 255), (255, 255), (255, 255), (255, 255))
+    assert page.headers == ("日期", "粉丝数", "舰长", "提督", "总督", "粉丝团", "当日付费人数", "当日钢镚人数")
+    assert [[cell.text for cell in row] for row in page.rows] == [
+        ["2026-09-01", "100", "1", "-", "0", "50", "0", "3"],
+        ["2026-09-02", "-", "-", "-", "-", "-", "0", "0"],
+        ["2026-09-03", "120", "-", "-", "-", "-", "0", "0"],
+    ]
+    assert page.total_row == ("涨粉数", "20", "", "", "", "", "", "")
+    assert page.meta == ("房间号：1820703922", "测试")
 
 
 def test_month_list_keeps_data_after_429_retry(monkeypatch) -> None:

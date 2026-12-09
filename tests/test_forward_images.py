@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import anyio
 import nonebot
@@ -75,10 +75,10 @@ def test_live_query_commands_request_15m_stats_only_for_details(tmp_path, monkey
     if detailed:
         session["stats_15m"] = [{"bucket_index": 0, "danmaku_count": 42}]
         expected_url += "&stats_15m=1"
-        render = Mock(return_value=[tmp_path / "detail.png"])
+        render = AsyncMock(return_value=[tmp_path / "detail.png"])
         monkeypatch.setattr(live_detail, "render_live_detail_images", render)
     else:
-        render = Mock(return_value="image")
+        render = AsyncMock(return_value="image")
         monkeypatch.setattr(query, "render_live_sessions_image", render)
     fetch = AsyncMock(return_value={"sessions": [session]})
     monkeypatch.setattr(query, "_fetch_json", fetch)
@@ -88,6 +88,7 @@ def test_live_query_commands_request_15m_stats_only_for_details(tmp_path, monkey
         anyio.run(matcher.handlers[0].call, _Bot(), _Event(), Message("主播A 2026-09"))
 
     fetch.assert_awaited_once_with(expected_url)
+    render.assert_awaited_once()
     assert render.call_args.kwargs["sessions"] == [session]
 
 

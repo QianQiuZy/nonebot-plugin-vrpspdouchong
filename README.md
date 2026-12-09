@@ -26,11 +26,10 @@
 - `nonebot2`
 - `nonebot-adapter-onebot`
 - `httpx[http2]`
-- `Pillow`
-- `fonttools`
-- 可选：`regex`
+- `jinja2`
+- `playwright`（及 Chromium 浏览器内核）
 
-如果没有安装 `fonttools`，字体回退链无法正常工作；如果没有安装 `regex`，插件仍可运行，但复杂 emoji / 字素切分能力会退化。
+所有图片均为 HTML 模板渲染：插件用 Jinja2 生成页面，再由 Playwright 驱动的 Chromium 截图。旧版 Pillow 绘图器已移除，不再需要 `Pillow` / `fonttools` / `regex`。
 
 ## 安装
 
@@ -43,8 +42,11 @@
 示例：
 
 ```bash
-pip install "httpx[http2]" pillow fonttools regex
+pip install "httpx[http2]" jinja2 playwright
+playwright install chromium
 ```
+
+在 Linux 服务器上首次部署时，如缺少 Chromium 的系统库，可执行 `playwright install --with-deps chromium`。浏览器在第一次出图时启动并在进程内复用，Bot 关闭时自动退出。
 
 然后在 `pyproject.toml`、`bot.py` 或你的插件加载配置中加载该插件。
 
@@ -52,7 +54,8 @@ pip install "httpx[http2]" pillow fonttools regex
 
 ## 资源文件
 
-插件依赖 `resource/` 目录中的字体文件进行图片渲染，请不要删除下列文件：
+- `templates/`：HTML 模板（`base.html` 为公共样式，`table.html` 为表格类图片，`card.html` 为流水概览卡片）
+- `resource/`：模板通过 `@font-face` 加载的字体，保证不同服务器上渲染结果一致，请不要删除下列文件：
 
 - `resource/NotoSansSC.ttf`
 - `resource/NotoSans.ttf`
@@ -60,6 +63,8 @@ pip install "httpx[http2]" pillow fonttools regex
 - `resource/NotoSansSymbols2.ttf`
 - `resource/NotoSansYi.ttf`
 - `resource/NotoSerifTibetan.ttf`
+
+渲染页面只允许加载上述字体，其他任何网络请求都会被拦截；主播名、直播标题、SC 内容等文本均经 HTML 转义后再写入模板。
 
 ## 配置项
 
@@ -324,7 +329,7 @@ pip install "httpx[http2]" pillow fonttools regex
 - 插件当前实现依赖 OneBot v11，其他适配器不能直接使用
 - 外部接口不可用时，相关指令会返回“请求数据失败”
 - 主播匹配采用包含判断，不是严格精确匹配
-- 图片渲染依赖字体资源和 Pillow，部署时需要确保运行环境具备这些依赖
+- 图片渲染依赖 Playwright + Chromium 和 `resource/` 字体；未安装 Chromium 时指令会返回“生成图片失败”并提示安装命令
 - `大乱斗` 系列指令会合并 VR 和 PSP 数据，但当前不会在表格中额外标注来源平台
 
 ## 项目结构
@@ -333,12 +338,15 @@ pip install "httpx[http2]" pillow fonttools regex
 nonebot-plugin-vrpspdouchong/
 ├── __init__.py
 ├── config.py
-├── toolkit.py
+├── render.py              # HTML → PNG 渲染（Jinja2 + Playwright）
 ├── commands/
 │   ├── douchong.py
+│   ├── douchong_daily.py
+│   ├── douchong_table.py
 │   ├── live_list.py
 │   ├── live_detail.py
 │   └── query.py
+├── templates/
 └── resource/
 ```
 

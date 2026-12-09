@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tile %}
+{% block content %}
+  <section class="sheet">
+{% with title = page.title, tag = page.tag, meta = page.meta %}
+{% include "_head.html" %}
+{% endwith %}
+{% if page.overview %}
+    <div class="overview">
+{% for group in page.overview %}
+{{ tile(group) }}
+{% endfor %}
+    </div>
+{% endif %}
+    <table>
+      <colgroup>
+{% for column in page.columns %}
+        <col style="width: {{ column.width }}px">
+{% endfor %}
+      </colgroup>
+      <thead>
+        <tr>
+{% for column in page.columns %}
+          <th class="a-{{ column.align }}">{{ column.label }}</th>
+{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+{% for row in page.rows %}
+{% set rank = loop.index %}
+        <tr>
+{% for cell in row %}
+{% set column = page.columns[loop.index0] %}
+{% if loop.first and page.ranked %}
+          <td class="a-{{ column.align }} {{ column.kind }}"><span class="name-wrap"><span class="rank r{{ rank if rank <= 3 else 'n' }}">{{ rank }}</span><span class="clip">{{ cell.text }}</span></span></td>
+{% elif cell.tone in ("live", "idle") %}
+          <td class="a-{{ column.align }} {{ column.kind }}"><span class="pill pill-{{ cell.tone }}">{{ cell.text }}</span></td>
+{% else %}
+          <td class="a-{{ column.align }} {{ column.kind }}{% if cell.tone %} t-{{ cell.tone }}{% endif %}">{{ cell.text }}</td>
+{% endif %}
+{% endfor %}
+        </tr>
+{% else %}
+        <tr><td class="empty" colspan="{{ page.columns|length }}">{{ page.empty_text }}</td></tr>
+{% endfor %}
+      </tbody>
+{% if page.total_row is not none %}
+      <tfoot>
+        <tr>
+{% for text in page.total_row %}
+          <td class="a-{{ page.columns[loop.index0].align }}">{{ text }}</td>
+{% endfor %}
+        </tr>
+      </tfoot>
+{% endif %}
+    </table>
+  </section>
+{% endblock %}

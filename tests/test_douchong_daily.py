@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import base64
 import importlib.util
-import io
 import sys
 from pathlib import Path
 
 import anyio
 import httpx
 import nonebot
-from PIL import Image
 
 nonebot.init()
 
@@ -27,11 +24,12 @@ _PACKAGE_SPEC.loader.exec_module(_PACKAGE)
 
 from nonebot_plugin_vrpspdouchong.commands.douchong_daily import (
     DAILY_HEADERS,
+    build_daily_page,
     build_daily_row,
     fetch_daily_data,
     normalize_day_arg,
-    render_daily_table_image,
 )
+from nonebot_plugin_vrpspdouchong.render import PAGE_CHROME_WIDTH
 
 
 def test_normalize_day_arg_accepts_calendar_date() -> None:
@@ -92,20 +90,32 @@ def test_fetch_daily_data_traverses_rooms_and_filters_the_day() -> None:
 
 
 def test_render_daily_table_has_only_the_five_requested_columns() -> None:
-    image_b64 = render_daily_table_image(
+    row_a = build_daily_row(
+        {"room_id": 1, "anchor_name": "主播A"},
+        {"attention": [{"date": "20260913", "gift": 1, "guard": 2, "super_chat": 3}]},
+        "20260913",
+    )
+    row_b = build_daily_row(
+        {"room_id": 2, "anchor_name": "主播B"},
+        {"attention": [{"date": "20260913", "gift": 10}]},
+        "20260913",
+    )
+    page = build_daily_page(
         title="VR斗虫",
         day_code="20260913",
-        rows=[build_daily_row(
-            {"room_id": 1, "anchor_name": "主播A"},
-            {"attention": [{"date": "20260913", "gift": 1, "guard": 2, "super_chat": 3}]},
-            "20260913",
-        )],
+        rows=[row_a, None, row_b],
         query_source_text="测试查询",
     )
 
-    image = Image.open(io.BytesIO(base64.b64decode(image_b64)))
     assert DAILY_HEADERS == ("主播名称", "舰长", "SC", "礼物", "总计")
-    assert image.width == 1320
+    assert page.headers == DAILY_HEADERS
+    assert page.title == "VR斗虫 2026-09-13"
+    assert [[cell.text for cell in row] for row in page.rows] == [
+        ["主播B", "0.0", "0.0", "10.0", "10.0"],
+        ["主播A", "2.0", "3.0", "1.0", "6.0"],
+    ]
+    assert page.total_row == ("合计", "2.0", "3.0", "11.0", "16.0")
+    assert page.width == 690 + PAGE_CHROME_WIDTH
 
 
 def test_fetch_daily_data_keeps_room_after_429_retry(monkeypatch) -> None:

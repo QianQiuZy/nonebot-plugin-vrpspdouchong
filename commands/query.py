@@ -27,10 +27,21 @@ from ..api_client import create_client
 from ..api_client import get as api_get
 from ..config import Config
 from ..message_sender import finish as finish_message
-from ..toolkit import PicGenerator, Color, timestamp_format
+from ..render import (
+    CardPage,
+    Cell,
+    Column,
+    Stat,
+    StatGroup,
+    TablePage,
+    render_card,
+    render_table,
+    signed_tone,
+)
 
 cfg = get_plugin_config(Config)
 _BEIJING_TZ = datetime.timezone(datetime.timedelta(hours=8))
+_RENDER_ERRORS = (OSError, RuntimeError, TypeError, ValueError)
 
 # -------------------- commands --------------------
 查直播 = on_command("查直播", block=True, priority=5)
@@ -162,14 +173,32 @@ async def query_live_sessions(
 
 
 # ========================= ② 查直播：渲染函数 =========================
-def render_live_sessions_image(
+_LIVE_SESSION_COLUMNS = (
+    Column("开播时间", 160, "left", "time"),
+    Column("下播时间", 160, "left", "time"),
+    Column("本场直播时间", 104, "center"),
+    Column("弹幕数", 72),
+    Column("平均同接", 80),
+    Column("最高同接", 80),
+    Column("本场直播标题", 260, "left", "wrap"),
+    Column("盲盒数", 64),
+    Column("盲盒盈亏", 86),
+    Column("付费人数", 76),
+    Column("礼物", 92),
+    Column("舰长", 92),
+    Column("SC", 84),
+    Column("总计", 100, kind="total"),
+)
+
+
+def build_live_sessions_page(
     *,
     anchor_name: str,
     room_id: str,
     month_code: str,
     sessions: List[Dict[str, Any]],
     query_source_text: str,
-) -> str:
+) -> TablePage:
     now = datetime.datetime.now()
 
     rows: List[Dict[str, Any]] = []
@@ -254,112 +283,65 @@ def render_live_sessions_image(
         total_sum += subtotal
         total_seconds += max(0, dur_sec)
 
-    # NEW: 在“弹幕数”和“本场直播标题”之间插入两列，宽度均 150
-    col_widths = [350, 350, 200, 120, 150, 150, 600, 100, 150, 180, 180, 150, 150, 200]
-    headers = ["开播时间", "下播时间", "本场直播时间", "弹幕数", "平均同接", "最高同接", "本场直播标题", "盲盒数", "盲盒盈亏", "付费人数", "礼物", "舰长", "SC", "总计"]
-
-    row_height = 60
-    table_width = sum(col_widths) + 40
-    header_h = 190
-    n_rows = max(1, len(rows))
-    table_height = row_height * (n_rows + 2) + 40  # 表头+合计
-    canvas_width = table_width
-    canvas_height = header_h + table_height
-
-    pic = PicGenerator(canvas_width, canvas_height)
-    pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, canvas_width, canvas_height, 0, Color.WHITE)
-
-    LEFT = 20
-    TITLE_Y = 30
-    ROOM_Y = 90
-    SOURCE_Y = 120
-    TIME_Y = 150
-
     month_label = "本月" if month_code == current_month_code() else f"{month_code}月"
-    pic.set_pos(LEFT, TITLE_Y).draw_text(f"{anchor_name}{month_label}直播情况", [Color.BLACK])
-    pic.set_pos(LEFT, ROOM_Y).draw_text(f"房间号：{room_id}", [Color.GRAY])
-    pic.set_pos(LEFT, SOURCE_Y).draw_text(query_source_text, [Color.GRAY])
-    pic.set_pos(LEFT, TIME_Y).draw_text(
-        f"查询时间：{timestamp_format(int(time.time()), '%Y-%m-%d %H:%M:%S')}",
-        [Color.GRAY],
+    return TablePage(
+        title=f"{anchor_name}{month_label}直播情况",
+        meta=(f"房间号：{room_id}", query_source_text),
+        columns=_LIVE_SESSION_COLUMNS,
+        rows=[
+            [
+                Cell(r["start"]),
+                Cell(r["end"]),
+                Cell(r["duration"]),
+                Cell(str(r["danmu"])),
+                Cell(str(r["avg_cc"])),
+                Cell(str(r["max_cc"])),
+                Cell(r["title"]),
+                Cell(str(r["blind_box_count"])),
+                Cell(f"{r['blind_box_profit']:.1f}", signed_tone(r["blind_box_profit"])),
+                Cell(str(r["payer_count"])),
+                Cell(f"{r['gift']:.1f}"),
+                Cell(f"{r['guard']:.1f}"),
+                Cell(f"{r['sc']:.1f}"),
+                Cell(f"{r['sum']:.1f}"),
+            ]
+            for r in rows
+        ],
+        # 平均同接/最高同接/标题不计算合计。
+        total_row=(
+            f"场次：{len(rows)}",
+            "",
+            _sec_to_hms(total_seconds),
+            str(total_danmu),
+            "",
+            "",
+            "",
+            str(total_box),
+            f"{total_profit:.1f}",
+            str(total_payer_count),
+            f"{total_gift:.1f}",
+            f"{total_guard:.1f}",
+            f"{total_sc:.1f}",
+            f"{total_sum:.1f}",
+        ),
     )
 
-    origin_x = 20
-    origin_y = header_h
-    cur_y = origin_y
 
-    # 表头
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.DEEPSKYBLUE)
-    cur_x = origin_x + 10
-    for w, h in zip(col_widths, headers):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(h, [Color.WHITE])
-        cur_x += w
-
-    # 表体
-    cur_y += row_height
-    if rows:
-        for idx, r in enumerate(rows):
-            bg = Color.LIGHTGRAY if (idx % 2 == 0) else Color.WHITE
-            pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, bg)
-
-            # NEW: 插入 avg_cc / max_cc 两列
-            cells = [
-                r["start"],
-                r["end"],
-                r["duration"],
-                str(r["danmu"]),
-                str(r["avg_cc"]),   # NEW
-                str(r["max_cc"]),   # NEW
-                r["title"],
-                str(r["blind_box_count"]),
-                f"{r['blind_box_profit']:.1f}",
-                str(r["payer_count"]),
-                f"{r['gift']:.1f}",
-                f"{r['guard']:.1f}",
-                f"{r['sc']:.1f}",
-                f"{r['sum']:.1f}",
-            ]
-            cur_x = origin_x + 10
-            for w, txt in zip(col_widths, cells):
-                pic.set_pos(cur_x, cur_y + 18).draw_text(str(txt), [Color.BLACK])
-                cur_x += w
-            cur_y += row_height
-    else:
-        pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.WHITE)
-        pic.set_pos(origin_x + 10, cur_y + 18).draw_text("（无记录）", [Color.BLACK])
-        cur_y += row_height
-
-    # 合计行
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.LIGHTGRAY)
-
-    # NEW: 合计行补齐两列占位（平均同接/最高同接），避免列数不匹配
-    total_cells = [
-        f"场次：{len(rows)}",
-        "",
-        _sec_to_hms(total_seconds),
-        str(total_danmu),
-        "",  # avg_cc 合计不计算
-        "",  # max_cc 合计不计算
-        "",  # title
-        str(total_box),
-        f"{total_profit:.1f}",
-        str(total_payer_count),
-        f"{total_gift:.1f}",
-        f"{total_guard:.1f}",
-        f"{total_sc:.1f}",
-        f"{total_sum:.1f}",
-    ]
-    cur_x = origin_x + 10
-    for w, txt in zip(col_widths, total_cells):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(str(txt), [Color.BLACK])
-        cur_x += w
-
-    # 版权
-    pic.set_pos(canvas_width - 220, canvas_height - 40)
-    pic.draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-
-    pic.crop_and_paste_bottom()
-    return pic.base64()
+async def render_live_sessions_image(
+    *,
+    anchor_name: str,
+    room_id: str,
+    month_code: str,
+    sessions: List[Dict[str, Any]],
+    query_source_text: str,
+) -> str:
+    return await render_table(build_live_sessions_page(
+        anchor_name=anchor_name,
+        room_id=room_id,
+        month_code=month_code,
+        sessions=sessions,
+        query_source_text=query_source_text,
+    ))
 
 
 # ========================= ③ 查粉丝：查询函数 =========================
@@ -452,7 +434,50 @@ def _format_attention_date(date_code: str) -> str:
     return date_code
 
 
-def render_attention_image(
+_ATTENTION_COLUMNS = (
+    Column("日期", 116, "left", "time"),
+    Column("粉丝数", 100),
+    Column("舰长", 70),
+    Column("提督", 70),
+    Column("总督", 70),
+    Column("粉丝团", 80),
+    Column("当日付费人数", 108),
+    Column("当日钢镚人数", 108),
+)
+
+
+def build_attention_page(
+    *,
+    anchor_name: str,
+    room_id: str,
+    month_code: str,
+    attention_rows: List[AttentionRow],
+    query_source_text: str,
+) -> TablePage:
+    month_label = "本月" if month_code == current_month_code() else f"{month_code}月"
+    blanks = ("",) * (len(_ATTENTION_COLUMNS) - 2)
+    return TablePage(
+        title=f"{anchor_name}{month_label}粉丝情况",
+        meta=(f"房间号：{room_id}", query_source_text),
+        columns=_ATTENTION_COLUMNS,
+        rows=[
+            [
+                Cell(_format_attention_date(date_code)),
+                Cell(_format_attention_count(count)),
+                Cell(_format_guard_count(guard_1)),
+                Cell(_format_guard_count(guard_2)),
+                Cell(_format_guard_count(guard_3)),
+                Cell(_format_fans_count(fans_count)),
+                Cell(_format_snapshot_count(payer_count)),
+                Cell(_format_snapshot_count(steel_coin_count)),
+            ]
+            for date_code, count, guard_1, guard_2, guard_3, fans_count, payer_count, steel_coin_count in attention_rows
+        ],
+        total_row=("涨粉数", str(_attention_delta(attention_rows)), *blanks),
+    )
+
+
+async def render_attention_image(
     *,
     anchor_name: str,
     room_id: str,
@@ -460,82 +485,13 @@ def render_attention_image(
     attention_rows: List[AttentionRow],
     query_source_text: str,
 ) -> str:
-    col_widths = [260, 200, 150, 150, 150, 180, 200, 200]
-    headers = ["日期", "粉丝数", "舰长", "提督", "总督", "粉丝团", "当日付费人数", "当日钢镚人数"]
-    row_height = 60
-    header_h = 190
-    n_rows = max(1, len(attention_rows))
-    table_width = sum(col_widths) + 40
-    table_height = row_height * (n_rows + 2) + 40  # 表头 + 数据/空行 + 涨粉数
-    canvas_width = table_width
-    canvas_height = header_h + table_height
-
-    pic = PicGenerator(canvas_width, canvas_height)
-    pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, canvas_width, canvas_height, 0, Color.WHITE)
-
-    LEFT = 20
-    TITLE_Y = 30
-    ROOM_Y = 90
-    SOURCE_Y = 120
-    TIME_Y = 150
-
-    month_label = "本月" if month_code == current_month_code() else f"{month_code}月"
-    pic.set_pos(LEFT, TITLE_Y).draw_text(f"{anchor_name}{month_label}粉丝情况", [Color.BLACK])
-    pic.set_pos(LEFT, ROOM_Y).draw_text(f"房间号：{room_id}", [Color.GRAY])
-    pic.set_pos(LEFT, SOURCE_Y).draw_text(query_source_text, [Color.GRAY])
-    pic.set_pos(LEFT, TIME_Y).draw_text(
-        f"查询时间：{timestamp_format(int(time.time()), '%Y-%m-%d %H:%M:%S')}",
-        [Color.GRAY],
-    )
-
-    origin_x = 20
-    cur_y = header_h
-
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.DEEPSKYBLUE)
-    cur_x = origin_x + 10
-    for w, h in zip(col_widths, headers):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(h, [Color.WHITE])
-        cur_x += w
-
-    cur_y += row_height
-    if attention_rows:
-        for idx, (date_code, count, guard_1, guard_2, guard_3, fans_count, payer_count, steel_coin_count) in enumerate(attention_rows):
-            bg = Color.LIGHTGRAY if (idx % 2 == 0) else Color.WHITE
-            pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, bg)
-
-            cells = [
-                _format_attention_date(date_code),
-                _format_attention_count(count),
-                _format_guard_count(guard_1),
-                _format_guard_count(guard_2),
-                _format_guard_count(guard_3),
-                _format_fans_count(fans_count),
-                _format_snapshot_count(payer_count),
-                _format_snapshot_count(steel_coin_count),
-            ]
-            cur_x = origin_x + 10
-            for w, txt in zip(col_widths, cells):
-                pic.set_pos(cur_x, cur_y + 18).draw_text(txt, [Color.BLACK])
-                cur_x += w
-            cur_y += row_height
-    else:
-        pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.WHITE)
-        pic.set_pos(origin_x + 10, cur_y + 18).draw_text("（无记录）", [Color.BLACK])
-        cur_y += row_height
-
-    fans_delta = _attention_delta(attention_rows)
-
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.LIGHTGRAY)
-    cur_x = origin_x + 10
-    for w, txt in zip(col_widths, ["涨粉数", str(fans_delta), "", "", "", ""]):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(txt, [Color.BLACK])
-        cur_x += w
-
-    pic.set_pos(canvas_width - 220, canvas_height - 60)
-    pic.draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-
-    pic.crop_and_paste_bottom()
-    return pic.base64()
+    return await render_table(build_attention_page(
+        anchor_name=anchor_name,
+        room_id=room_id,
+        month_code=month_code,
+        attention_rows=attention_rows,
+        query_source_text=query_source_text,
+    ))
 
 # ========================= ⑤ 查SC：查询函数 =========================
 async def query_sc_list(*, base: str, room_id: str, month_code: str) -> List[Dict[str, Any]]:
@@ -553,10 +509,20 @@ async def query_sc_list(*, base: str, room_id: str, month_code: str) -> List[Dic
 
 
 # ========================= ⑥ 查SC：渲染函数（分页多图） =========================
-SC_MAX_PAGE_HEIGHT = 16000
-BASE_ROW_H = 60
-EXTRA_PER_LINE = 28
-MSG_MAX_CHARS_PER_LINE = 20
+# 以下尺寸均为 CSS px，只用于估算分页；实际换行由浏览器完成。
+# 7000 CSS px × 2 倍像素比 = 14000 px，低于 Chromium 单张截图上限。
+SC_MAX_PAGE_HEIGHT = 7000
+SC_PAGE_HEADER_H = 200
+BASE_ROW_H = 41
+EXTRA_PER_LINE = 20
+MSG_MAX_CHARS_PER_LINE = 26
+_SC_COLUMNS = (
+    Column("发送时间", 160, "left", "time"),
+    Column("发送人", 170, "left", "name"),
+    Column("UID", 120, "left"),
+    Column("价格", 66, kind="total"),
+    Column("内容", 380, "left", "wrap"),
+)
 
 def clean_sc_message(raw: str) -> str:
     if not raw:
@@ -672,18 +638,14 @@ def _sc_image_uri(image_path: Path) -> str:
     return image_path.resolve().as_uri()
 
 
-def render_sc_images(
+def build_sc_pages(
     *,
     anchor_name: str,
     room_id: str,
     month_code: str,
     sc_list: List[Dict[str, Any]],
     query_source_text: str,
-) -> List[Path]:
-    # 列设置
-    col_widths = [350, 350, 300, 100, 700]
-    headers = ["发送时间", "发送人", "UID", "价格", "内容"]
-
+) -> List[TablePage]:
     sc_sorted = sorted(sc_list, key=lambda it: _safe_dt(str(it.get("send_time", ""))))
 
     rows: List[Dict[str, Any]] = []
@@ -700,8 +662,7 @@ def render_sc_images(
         price_str = str(int(round(price_val)))[:5]
 
         msg_clean = clean_sc_message(str(item.get("message", "") or ""))
-        msg_lines = wrap_sc_message(msg_clean, MSG_MAX_CHARS_PER_LINE)
-        line_count = max(1, len(msg_lines))
+        line_count = max(1, len(wrap_sc_message(msg_clean, MSG_MAX_CHARS_PER_LINE)))
         row_height = BASE_ROW_H + (line_count - 1) * EXTRA_PER_LINE
 
         rows.append(
@@ -710,102 +671,63 @@ def render_sc_images(
                 "uname": uname,
                 "uid": uid,
                 "price": price_str,
-                "msg_lines": msg_lines,
+                "message": msg_clean,
                 "row_height": row_height,
             }
         )
 
-    header_h = 190
-    table_header_h = BASE_ROW_H
     pages = _paginate_rows_by_height(
         rows,
         max_canvas_h=SC_MAX_PAGE_HEIGHT,
-        header_h=header_h,
-        table_header_h=table_header_h,
+        header_h=SC_PAGE_HEADER_H,
+        table_header_h=BASE_ROW_H,
         table_padding_h=40,
     )
 
-    out_files: List[Path] = []
     total_pages = len(pages)
+    month_disp = f"{month_code[:4]}-{month_code[4:]}" if len(month_code) == 6 else month_code
+    count_str = f"共 {len(rows)} 条" if rows else "暂无记录"
+    return [
+        TablePage(
+            title=f"{anchor_name} {month_disp} SC 记录",
+            tag=f"{page_no}/{total_pages}",
+            meta=(f"房间号：{room_id}", query_source_text, count_str),
+            columns=_SC_COLUMNS,
+            rows=[
+                [Cell(r["time"]), Cell(r["uname"]), Cell(r["uid"]), Cell(r["price"]), Cell(r["message"])]
+                for r in page_rows
+            ],
+            empty_text="（本月暂无 SC 记录）",
+        )
+        for page_no, (_start_idx, page_rows) in enumerate(pages, start=1)
+    ]
 
-    for page_no, (global_start_idx, page_rows) in enumerate(pages, start=1):
-        data_height = sum(int(r["row_height"]) for r in page_rows) if page_rows else BASE_ROW_H
-        table_width = sum(col_widths) + 40
-        table_height = table_header_h + data_height + 40
-        canvas_width = table_width
-        canvas_height = header_h + table_height
 
-        pic = PicGenerator(canvas_width, canvas_height)
-        pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, canvas_width, canvas_height, 0, Color.WHITE)
-
-        LEFT = 20
-        TITLE_Y = 30
-        ROOM_Y = 90
-        SOURCE_Y = 120
-        TIME_Y = 150
-
-        month_disp = f"{month_code[:4]}-{month_code[4:]}" if len(month_code) == 6 else month_code
-        title_text = f"{anchor_name} {month_disp} SC 记录（{page_no}/{total_pages}）"
-        pic.set_pos(LEFT, TITLE_Y).draw_text(title_text, [Color.BLACK])
-        pic.set_pos(LEFT, ROOM_Y).draw_text(f"房间号：{room_id}", [Color.GRAY])
-        pic.set_pos(LEFT, SOURCE_Y).draw_text(query_source_text, [Color.GRAY])
-
-        now_str = timestamp_format(int(time.time()), "%Y-%m-%d %H:%M:%S")
-        count_str = f"共 {len(rows)} 条" if rows else "暂无记录"
-        pic.set_pos(LEFT, TIME_Y).draw_text(f"查询时间：{now_str}  |  {count_str}", [Color.GRAY])
-
-        origin_x = 20
-        origin_y = header_h
-        cur_y = origin_y
-
-        # 表头
-        pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, table_header_h, 0, Color.DEEPSKYBLUE)
-        cur_x = origin_x + 10
-        for w, h in zip(col_widths, headers):
-            pic.set_pos(cur_x, cur_y + 18).draw_text(h, [Color.WHITE])
-            cur_x += w
-
-        cur_y += table_header_h
-
-        if page_rows:
-            for idx, r in enumerate(page_rows):
-                row_h = int(r["row_height"])
-                bg = Color.LIGHTGRAY if ((global_start_idx + idx) % 2 == 0) else Color.WHITE
-                pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_h, 0, bg)
-
-                cur_x = origin_x + 10
-                base_y = cur_y + 18
-
-                cells = [r["time"], r["uname"], r["uid"], r["price"]]
-                for w, txt in zip(col_widths[:4], cells):
-                    pic.set_pos(cur_x, base_y).draw_text(str(txt), [Color.BLACK])
-                    cur_x += w
-
-                msg_x = cur_x
-                y = base_y
-                for line in r["msg_lines"]:
-                    pic.set_pos(msg_x, y).draw_text(line, [Color.BLACK])
-                    y += EXTRA_PER_LINE
-
-                cur_y += row_h
-        else:
-            pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, BASE_ROW_H, 0, Color.WHITE)
-            pic.set_pos(origin_x + 10, cur_y + 18).draw_text("（本月暂无 SC 记录）", [Color.BLACK])
-
-        # 版权
-        pic.set_pos(canvas_width - 220, canvas_height - 40)
-        pic.draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-
-        pic.crop_and_paste_bottom()
+async def render_sc_images(
+    *,
+    anchor_name: str,
+    room_id: str,
+    month_code: str,
+    sc_list: List[Dict[str, Any]],
+    query_source_text: str,
+) -> List[Path]:
+    pages = build_sc_pages(
+        anchor_name=anchor_name,
+        room_id=room_id,
+        month_code=month_code,
+        sc_list=sc_list,
+        query_source_text=query_source_text,
+    )
+    out_files: List[Path] = []
+    for page_no, page in enumerate(pages, start=1):
         out_files.append(
             _save_sc_image_file(
-                pic.base64(),
+                await render_table(page),
                 anchor_name=anchor_name,
                 page_no=page_no,
-                total_pages=total_pages,
+                total_pages=len(pages),
             )
         )
-
     return out_files
 
 
@@ -918,7 +840,52 @@ def _format_duration_hours(live_duration: str) -> str:
     return live_duration or "00:00:00"
 
 
-def render_liushui_card(
+def build_liushui_card(
+    *,
+    month_code: str,
+    anchor: str,
+    query_source_text: str,
+    room_id: Any,
+    attention: Any,
+    live_duration: str,
+    effective_days: Any,
+    gift_value: Any,
+    guard_value: Any,
+    sc_value: Any,
+) -> CardPage:
+    gift = float(gift_value or 0)
+    guard = float(guard_value or 0)
+    sc = float(sc_value or 0)
+    total = gift + guard + sc
+
+    month_label = "本月" if month_code == current_month_code() else f"{month_code}月"
+    month_disp = f"{month_code[:4]}-{month_code[4:]}" if len(month_code) == 6 else month_code
+
+    return CardPage(
+        title=anchor,
+        tag="流水概览",
+        meta=(
+            query_source_text,
+            f"统计月份：{month_disp}（{month_label}）",
+            f"房间号：{room_id}",
+            f"粉丝数：{attention}",
+        ),
+        sections=(
+            StatGroup("时长", (
+                Stat(f"{month_label}时长", _format_duration_hours(str(live_duration or "00:00:00"))),
+                Stat("有效天", str(effective_days)),
+            )),
+            StatGroup(f"{month_label}流水", (
+                Stat("礼物", f"{gift:.1f}"),
+                Stat("舰长", f"{guard:.1f}"),
+                Stat("SC", f"{sc:.1f}"),
+                Stat("总计", f"{total:.1f}", tone="primary"),
+            )),
+        ),
+    )
+
+
+async def render_liushui_card(
     *,
     month_code: str,
     anchor: str,
@@ -931,71 +898,18 @@ def render_liushui_card(
     guard_value: Any,
     sc_value: Any,
 ) -> str:
-    gift = float(gift_value or 0)
-    guard = float(guard_value or 0)
-    sc = float(sc_value or 0)
-    total = gift + guard + sc
-
-    month_label = "本月" if month_code == current_month_code() else f"{month_code}月"
-    month_disp = f"{month_code[:4]}-{month_code[4:]}" if len(month_code) == 6 else month_code
-
-    duration_hours_str = _format_duration_hours(str(live_duration or "00:00:00"))
-
-    W = 720
-    H = 8000  # 预留足够高度，最后会 crop
-    LEFT = 24
-
-    pic = PicGenerator(W, H)
-    pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, W, H, 0, Color.WHITE)
-
-    y = 24
-
-    # 标题
-    pic.set_pos(LEFT, y).draw_text(anchor, [Color.BLACK])
-    y += 52
-    pic.set_pos(LEFT, y).draw_text(query_source_text, Color.GRAY)
-    y += 42
-    pic.set_pos(LEFT, y).draw_text(f"统计月份：{month_disp}（{month_label}）", Color.GRAY)
-    y += 42
-    pic.set_pos(LEFT, y).draw_text(f"房间号：{room_id}    粉丝数：{attention}", Color.GRAY)
-    y += 42
-    pic.set_pos(LEFT, y).draw_text(
-        f"查询时间：{timestamp_format(int(time.time()), '%Y-%m-%d %H:%M:%S')}",
-        Color.GRAY,
-    )
-    y += 30
-
-    # 分隔
-    pic.set_pos(LEFT, y).draw_text("—" * 60, Color.LIGHTGRAY)
-    y += 34
-
-    # 时长
-    pic.set_pos(LEFT, y).draw_text([f"{month_label}时长：", duration_hours_str], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 42
-    pic.set_pos(LEFT, y).draw_text([f"有效天：", str(effective_days)], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 30
-
-    pic.set_pos(LEFT, y).draw_text("—" * 60, Color.LIGHTGRAY)
-    y += 34
-
-    # 流水
-    pic.set_pos(LEFT, y).draw_text(f"{month_label}流水：", Color.DEEPSKYBLUE)
-    y += 42
-    pic.set_pos(LEFT, y).draw_text([f"礼物：", f"{gift:.1f}"], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 42
-    pic.set_pos(LEFT, y).draw_text([f"舰长：", f"{guard:.1f}"], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 42
-    pic.set_pos(LEFT, y).draw_text([f"SC：", f"{sc:.1f}"], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 42
-    pic.set_pos(LEFT, y).draw_text([f"总计：", f"{total:.1f}"], [Color.DEEPSKYBLUE, Color.BLACK])
-    y += 40
-
-    # 版权
-    pic.set_pos(W - 260, y + 10)
-    pic.draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-
-    pic.crop_and_paste_bottom()
-    return pic.base64()
+    return await render_card(build_liushui_card(
+        month_code=month_code,
+        anchor=anchor,
+        query_source_text=query_source_text,
+        room_id=room_id,
+        attention=attention,
+        live_duration=live_duration,
+        effective_days=effective_days,
+        gift_value=gift_value,
+        guard_value=guard_value,
+        sc_value=sc_value,
+    ))
 
 # ========================= handlers =========================
 @查直播.handle()
@@ -1021,13 +935,17 @@ async def _(bot: Bot, event: MessageEvent, arg: Message = CommandArg()):
     except Exception as e:
         await 查直播.finish(MessageSegment.text(f"未能获取直播场次：{e}"))
 
-    b64 = render_live_sessions_image(
-        anchor_name=anchor_name,
-        room_id=room_id,
-        month_code=month_code,
-        sessions=sessions,
-        query_source_text=query_source_text,
-    )
+    try:
+        b64 = await render_live_sessions_image(
+            anchor_name=anchor_name,
+            room_id=room_id,
+            month_code=month_code,
+            sessions=sessions,
+            query_source_text=query_source_text,
+        )
+    except _RENDER_ERRORS as e:
+        logger.exception("render_live_sessions_image failed")
+        await 查直播.finish(MessageSegment.text(f"生成图片失败：{e}"))
     await finish_message(查直播, MessageSegment.image(f"base64://{b64}"))
 
 
@@ -1054,13 +972,17 @@ async def _(bot: Bot, event: MessageEvent, arg: Message = CommandArg()):
     except Exception as e:
         await 查SC.finish(MessageSegment.text(f"未能获取 SC 记录：{e}"))
 
-    image_paths = render_sc_images(
-        anchor_name=anchor_name,
-        room_id=room_id,
-        month_code=month_code,
-        sc_list=sc_list,
-        query_source_text=query_source_text,
-    )
+    try:
+        image_paths = await render_sc_images(
+            anchor_name=anchor_name,
+            room_id=room_id,
+            month_code=month_code,
+            sc_list=sc_list,
+            query_source_text=query_source_text,
+        )
+    except _RENDER_ERRORS as e:
+        logger.exception("render_sc_images failed")
+        await 查SC.finish(MessageSegment.text(f"生成图片失败：{e}"))
 
     # 关键改动：多图 => 合并转发；单图 => 直接发图
     if len(image_paths) <= 1:
@@ -1100,13 +1022,18 @@ async def _(bot: Bot, event: MessageEvent, arg: Message = CommandArg()):
         await 查粉丝.finish(MessageSegment.text(f"未能获取粉丝记录：{e}"))
         return
 
-    b64 = render_attention_image(
-        anchor_name=anchor_name,
-        room_id=room_id,
-        month_code=month_code,
-        attention_rows=attention_rows,
-        query_source_text=query_source_text,
-    )
+    try:
+        b64 = await render_attention_image(
+            anchor_name=anchor_name,
+            room_id=room_id,
+            month_code=month_code,
+            attention_rows=attention_rows,
+            query_source_text=query_source_text,
+        )
+    except _RENDER_ERRORS as e:
+        logger.exception("render_attention_image failed")
+        await 查粉丝.finish(MessageSegment.text(f"生成图片失败：{e}"))
+        return
     await finish_message(查粉丝, MessageSegment.image(f"base64://{b64}"))
 
 @查流水.handle()
@@ -1125,17 +1052,21 @@ async def _(bot: Bot, event: GroupMessageEvent | PrivateMessageEvent, arg: Messa
     if not match:
         await 查流水.finish("未找到用户")
 
-    b64 = render_liushui_card(
-        month_code=month_code,
-        anchor=str(match.get("anchor_name") or anchor_kw),
-        query_source_text=query_source_text,
-        room_id=match.get("room_id", 0),
-        attention=match.get("attention", 0),
-        live_duration=str(match.get("live_duration") or "00:00:00"),
-        effective_days=match.get("effective_days", 0),
-        gift_value=match.get("gift", 0),
-        guard_value=match.get("guard", 0),
-        sc_value=match.get("super_chat", 0),
-    )
+    try:
+        b64 = await render_liushui_card(
+            month_code=month_code,
+            anchor=str(match.get("anchor_name") or anchor_kw),
+            query_source_text=query_source_text,
+            room_id=match.get("room_id", 0),
+            attention=match.get("attention", 0),
+            live_duration=str(match.get("live_duration") or "00:00:00"),
+            effective_days=match.get("effective_days", 0),
+            gift_value=match.get("gift", 0),
+            guard_value=match.get("guard", 0),
+            sc_value=match.get("super_chat", 0),
+        )
+    except _RENDER_ERRORS as e:
+        logger.exception("render_liushui_card failed")
+        await 查流水.finish(MessageSegment.text(f"生成图片失败：{e}"))
 
     await finish_message(查流水, MessageSegment.image(f"base64://{b64}"))

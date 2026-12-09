@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import base64
 import importlib.util
-import io
 import sys
 from pathlib import Path
 
+import anyio
 import nonebot
 import pytest
-from PIL import Image
 
 nonebot.init()
 
@@ -36,6 +34,17 @@ has_danmaku_role_data = getattr(_douchong_table, "has_danmaku_role_data")
 has_danmaku_data = getattr(_douchong_table, "has_danmaku_data")
 has_whale_dependency_data = getattr(_douchong_table, "has_whale_dependency_data")
 render_table_images = getattr(_douchong_table, "render_table_images")
+build_table_pages = getattr(_douchong_table, "build_table_pages")
+PAGE_CHROME_WIDTH = importlib.import_module(f"{_PACKAGE_NAME}.render").PAGE_CHROME_WIDTH
+MIN_PAGE_WIDTH = importlib.import_module(f"{_PACKAGE_NAME}.render").MIN_PAGE_WIDTH
+
+
+def _texts(row) -> list[str]:
+    return [cell.text for cell in row]
+
+
+def _labels(pages) -> list[tuple[str, str]]:
+    return [(page.title, page.tag) for page in pages]
 
 
 def _row(
@@ -76,7 +85,7 @@ def test_danmaku_ratio_uses_total_and_one_decimal_place() -> None:
     assert format_danmaku_ratio(0, 0) == "-"
 
 
-def test_all_null_role_counts_hide_only_the_four_role_columns(monkeypatch) -> None:
+def test_all_null_role_counts_hide_only_the_four_role_columns() -> None:
     row = _row(
         {"status": "unavailable"},
         {
@@ -90,10 +99,8 @@ def test_all_null_role_counts_hide_only_the_four_role_columns(monkeypatch) -> No
 
     assert has_danmaku_data([row])
     assert not has_danmaku_role_data([row])
-    rendered = []
-    monkeypatch.setattr(_douchong_table, "render_table_image", rendered.append)
-    render_table_images("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
-    assert rendered[2].headers == (
+    pages = build_table_pages("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
+    assert pages[2].headers == (
         "主播名称",
         "弹幕总数",
         "表情包数",
@@ -133,7 +140,7 @@ def test_null_guard_counts_hide_their_columns_independently() -> None:
     row["guard_3"] = None
 
     headers = build_secondary_headers([row], show_monthly_details=True)
-    images = render_table_images(
+    pages = build_table_pages(
         "VR斗虫",
         [dict(row)],
         "2026-09",
@@ -147,11 +154,11 @@ def test_null_guard_counts_hide_their_columns_independently() -> None:
         "粉丝团",
         "月付费数",
     )
-    assert len(images) == 3
-    secondary = Image.open(io.BytesIO(base64.b64decode(images[1])))
-    assert secondary.width == 690
-    danmaku = Image.open(io.BytesIO(base64.b64decode(images[2])))
-    assert danmaku.width == 1060
+    assert len(pages) == 3
+    assert pages[1].headers == headers
+    # 窄表保持最小画布宽度，宽表按列宽之和加外框。
+    assert pages[1].width == MIN_PAGE_WIDTH
+    assert pages[2].width == 680 + PAGE_CHROME_WIDTH
 
 
 def test_all_null_danmaku_fields_are_unavailable() -> None:
@@ -163,7 +170,7 @@ def test_all_null_danmaku_fields_are_unavailable() -> None:
     assert not has_danmaku_data([row])
 
 
-def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals(monkeypatch) -> None:
+def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals() -> None:
     whale = {"status": "live", "top1": 0.1, "top5": 0.2, "top10": 0.3, "top1_percent": 0.04}
     dependency = {"status": "live", "top1": 0.12, "top5": 0.33, "top10": 0.66, "top1_percent": 0.25}
     rows = [
@@ -180,29 +187,21 @@ def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals(mon
         _row(whale, {"total": 80, "emoticon": 0}),
         _row(whale, {"total": 50}),
     ]
-    rendered = []
+    pages = build_table_pages("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True)
+    assert _labels(pages) == [("VR斗虫", "流水概览"), ("VR斗虫", "用户结构"), ("VR斗虫", "弹幕情况")]
 
-    def capture(table):
-        rendered.append(table)
-        return table.title
-
-    monkeypatch.setattr(_douchong_table, "render_table_image", capture)
-    assert render_table_images("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True) == [
-        "VR斗虫（流水概览）", "VR斗虫（用户结构）", "VR斗虫（弹幕情况）",
-    ]
-
-    secondary, danmaku = rendered[1:]
+    secondary, danmaku = pages[1:]
     for table in (secondary, danmaku):
-        assert len(table.headers) == len(table.widths)
+        assert len(table.headers) == len(table.columns)
         assert all(len(row) == len(table.headers) for row in table.rows)
     first_whale_column = secondary.headers.index("top1")
     for row in secondary.rows:
-        assert [text for text, _ in row[first_whale_column:]] == ["10.0%", "20.0%", "30.0%", "4.0%"]
+        assert _texts(row[first_whale_column:]) == ["10.0%", "20.0%", "30.0%", "4.0%"]
     assert danmaku.headers == (
         "主播名称", "弹幕总数", "表情包数", "普通弹幕", "舰长弹幕", "提督弹幕", "总督弹幕",
         "top1", "top5", "top10", "top1%",
     )
-    assert [[text for text, _ in row[1:]] for row in danmaku.rows] == [
+    assert [_texts(row[1:]) for row in danmaku.rows] == [
         ["100", "12", "70.0%", "20.0%", "10.0%", "0.0%", "12.0%", "33.0%", "66.0%", "25.0%"],
         ["-"] * 10,
         ["80", "0", *(["-"] * 8)],
@@ -211,24 +210,37 @@ def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals(mon
 
 
 @pytest.mark.parametrize("whale_status", ["live", "unavailable"])
-def test_month_without_danmaku_omits_the_third_image(monkeypatch, whale_status) -> None:
+def test_month_without_danmaku_omits_the_third_image(whale_status) -> None:
     rows = [
         _row({"status": whale_status}, {"total": "0", "normal": 0}, danmaku_dependency={"top1": 0.5}),
         _row({"status": whale_status}, {"total": None}),
     ]
-    monkeypatch.setattr(_douchong_table, "render_table_image", lambda table: table.title)
-    assert render_table_images("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True) == [
-        "VR斗虫（流水概览）", "VR斗虫（用户结构）",
-    ]
+    pages = build_table_pages("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True)
+    assert _labels(pages) == [("VR斗虫", "流水概览"), ("VR斗虫", "用户结构")]
 
 
 @pytest.mark.parametrize(("counts", "dependency"), [({"emoticon": 2}, None), (None, {"top1": 0.5})])
-def test_partial_archives_with_visible_danmaku_still_have_a_third_image(monkeypatch, counts, dependency) -> None:
+def test_partial_archives_with_visible_danmaku_still_have_a_third_image(counts, dependency) -> None:
     row = _row({}, counts, danmaku_dependency=dependency)
-    monkeypatch.setattr(_douchong_table, "render_table_image", lambda table: table.title)
-    assert render_table_images("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True) == [
-        "VR斗虫（流水概览）", "VR斗虫（用户结构）", "VR斗虫（弹幕情况）",
-    ]
+    pages = build_table_pages("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
+    assert _labels(pages) == [("VR斗虫", "流水概览"), ("VR斗虫", "用户结构"), ("VR斗虫", "弹幕情况")]
+
+
+def test_render_table_images_renders_every_built_page_in_order(monkeypatch) -> None:
+    row = _row({"status": "live"}, {"total": 100, "emoticon": 2})
+    rendered = []
+
+    async def capture(page):
+        rendered.append(page)
+        return f"png-{page.tag}"
+
+    monkeypatch.setattr(_douchong_table, "render_table_image", capture)
+
+    async def run():
+        return await render_table_images("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
+
+    assert anyio.run(run) == ["png-流水概览", "png-用户结构", "png-弹幕情况"]
+    assert all(page.meta == ("测试", "统计周期：2026-09", "数据为每月1号开始统计，月底归档。") for page in rendered)
 
 
 def test_annual_period_stays_annual_in_january(monkeypatch) -> None:
@@ -256,7 +268,7 @@ def test_live_status_is_only_enabled_for_the_current_month(monkeypatch) -> None:
 def test_historical_primary_headers_and_image_hide_live_status() -> None:
     row = _row({"status": "unavailable"}, {"total": None})
 
-    images = render_table_images(
+    pages = build_table_pages(
         "VR斗虫",
         [dict(row)],
         "2026-08",
@@ -278,8 +290,10 @@ def test_historical_primary_headers_and_image_hide_live_status() -> None:
         "SC",
         "上舰",
     )
-    assert len(images) == 1
-    assert Image.open(io.BytesIO(base64.b64decode(images[0]))).width == 1950
+    assert len(pages) == 1
+    assert pages[0].headers == build_primary_headers(show_live_status=False)
+    assert pages[0].width == 1100 + PAGE_CHROME_WIDTH
+    assert all(cell.tone not in {"live", "idle"} for row in pages[0].rows for cell in row)
 
 
 def test_monthly_render_splits_the_requested_columns_into_three_images() -> None:
@@ -294,7 +308,8 @@ def test_monthly_render_splits_the_requested_columns_into_three_images() -> None
         {"total": 100, "emoticon": 20, "normal": 70, "captain": 20, "admiral": 8, "governor": 2},
         danmaku_dependency={"status": "live", "top1": 0.2, "top5": 0.5, "top10": 0.8, "top1_percent": 0.35},
     )
-    images = render_table_images(
+    row["status"] = 1
+    pages = build_table_pages(
         "VR斗虫",
         [dict(row)],
         "2026-09",
@@ -302,7 +317,6 @@ def test_monthly_render_splits_the_requested_columns_into_three_images() -> None
         show_monthly_details=True,
     )
 
-    decoded = [Image.open(io.BytesIO(base64.b64decode(image))) for image in images]
     assert PRIMARY_TABLE_HEADERS == (
         "主播名称",
         "总计",
@@ -317,13 +331,23 @@ def test_monthly_render_splits_the_requested_columns_into_three_images() -> None
         "SC",
         "上舰",
     )
-    assert len(decoded) == 3
-    assert decoded[0].width == 2100
-    assert decoded[1].width == 1310
-    assert decoded[2].width == 1620
-    for image in decoded:
-        bottom_strip = image.crop((0, image.height - 10, image.width, image.height))
-        assert bottom_strip.getextrema() == ((255, 255), (255, 255), (255, 255), (255, 255))
+    assert len(pages) == 3
+    assert pages[0].headers == PRIMARY_TABLE_HEADERS
+    assert [page.width for page in pages] == [
+        1192 + PAGE_CHROME_WIDTH,
+        864 + PAGE_CHROME_WIDTH,
+        1024 + PAGE_CHROME_WIDTH,
+    ]
+    assert all(page.ranked for page in pages)
+    primary_row = pages[0].rows[0]
+    assert primary_row[PRIMARY_TABLE_HEADERS.index("直播状态")].tone == "live"
+    assert pages[0].total_row == build_primary_total_row([row])
+    assert [(group.title, [(stat.label, stat.value) for stat in group.stats]) for group in pages[0].overview] == [
+        ("总计", [("", "6.0")]),
+        ("收入构成", [("礼物", "1.0"), ("SC", "3.0"), ("上舰", "2.0")]),
+        ("直播时间", [("", "1.0小时")]),
+        ("时薪", [("", "6.00")]),
+    ]
 
 
 def test_primary_image_keeps_the_existing_total_values() -> None:
@@ -362,7 +386,7 @@ def test_monthly_render_returns_only_primary_when_detail_sources_are_unavailable
     row["guard_2"] = None
     row["guard_3"] = None
 
-    images = render_table_images(
+    pages = build_table_pages(
         "VR斗虫",
         [dict(row)],
         "2026-08",
@@ -370,7 +394,7 @@ def test_monthly_render_returns_only_primary_when_detail_sources_are_unavailable
         show_monthly_details=True,
     )
 
-    assert len(images) == 1
+    assert len(pages) == 1
 
 
 def test_annual_render_returns_only_primary_even_when_detail_sources_are_available() -> None:
@@ -379,7 +403,7 @@ def test_annual_render_returns_only_primary_even_when_detail_sources_are_availab
         {"total": 100, "normal": 70, "captain": 20, "admiral": 8, "governor": 2},
     )
 
-    images = render_table_images(
+    pages = build_table_pages(
         "VR斗虫",
         [dict(row)],
         "2026年 1-9月累计",
@@ -388,5 +412,5 @@ def test_annual_render_returns_only_primary_even_when_detail_sources_are_availab
         show_live_status=False,
     )
 
-    assert len(images) == 1
-    assert Image.open(io.BytesIO(base64.b64decode(images[0]))).width == 1950
+    assert len(pages) == 1
+    assert pages[0].width == 1100 + PAGE_CHROME_WIDTH

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<style>
+  @font-face { font-family: "DC Sans"; src: url("/fonts/NotoSans.ttf"); }
+  @font-face { font-family: "DC Sans SC"; src: url("/fonts/NotoSansSC.ttf"); }
+  @font-face { font-family: "DC Symbols"; src: url("/fonts/NotoSansSymbols2.ttf"); }
+  @font-face { font-family: "DC Yi"; src: url("/fonts/NotoSansYi.ttf"); }
+  @font-face { font-family: "DC Tibetan"; src: url("/fonts/NotoSerifTibetan.ttf"); }
+  @font-face { font-family: "DC Emoji"; src: url("/fonts/NotoEmoji.ttf"); }
+
+  :root {
+    --cream: #FFF8E1;
+    --paper: #FFFDF6;
+    --gold: #FFC633;
+    --gold-soft: #FBE3A6;
+    --pink: #f9729a;
+    --orange: #FFA500;
+    --ink: #3a2f1f;
+    --ink-soft: #6b5a3e;
+    --muted: #a8977a;
+    --line: #F6E7BD;
+    --stripe: #FFF6DC;
+    --up: #4CAF50;
+    --down: #F44336;
+    --accent: linear-gradient(100deg, var(--pink), var(--orange));
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: "DC Sans SC", "DC Sans", "DC Symbols", "DC Yi", "DC Tibetan", "DC Emoji", sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(circle at 0 0, rgba(249, 114, 154, 0.13), transparent 340px),
+      radial-gradient(circle at 100% 0, rgba(255, 165, 0, 0.13), transparent 380px),
+      var(--cream);
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .canvas { padding: 22px 24px 16px; }
+
+  .sheet {
+    background: var(--paper);
+    border: 2px solid var(--gold);
+    border-radius: 30px;
+    padding: 20px;
+    box-shadow: 0 6px 18px rgba(255, 165, 0, 0.12);
+  }
+
+  /* ---------- head ---------- */
+  .head { margin-bottom: 16px; }
+  .title-row { display: flex; align-items: center; gap: 10px; }
+  .title-mark { width: 8px; height: 28px; border-radius: 8px; background: var(--accent); flex-shrink: 0; }
+  .title-row h1 { font-size: 25px; font-weight: 800; letter-spacing: 0.5px; color: var(--ink); }
+  .tag {
+    background: var(--accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 3px 12px;
+    border-radius: 999px;
+    box-shadow: 0 3px 8px rgba(249, 114, 154, 0.25);
+    white-space: nowrap;
+  }
+  .meta { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+  .meta li {
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    background: rgba(255, 198, 51, 0.16);
+    border-radius: 999px;
+    padding: 3px 11px;
+  }
+
+  /* ---------- overview ---------- */
+  .overview { display: flex; gap: 12px; margin-bottom: 16px; }
+  .tile {
+    flex: 1 1 0;
+    background: #fff;
+    border: 1px solid var(--gold-soft);
+    border-radius: 18px;
+    padding: 10px 14px;
+    min-width: 0;
+  }
+  .tile.wide { flex-grow: 2.4; }
+  .tile.primary { background: var(--accent); border-color: transparent; color: #fff; box-shadow: 0 4px 12px rgba(249, 114, 154, 0.25); }
+  .tile-title { font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+  .tile.primary .tile-title { color: rgba(255, 255, 255, 0.88); }
+  .tile-stats { display: flex; gap: 0; }
+  .tile-stat { flex: 1 1 0; min-width: 0; }
+  .tile-stat + .tile-stat { border-left: 1px dashed var(--gold-soft); padding-left: 12px; margin-left: 12px; }
+  .tile-label { font-size: 11.5px; color: var(--muted); }
+  .tile-value { font-size: 21px; font-weight: 800; white-space: nowrap; }
+  .tile-stats.multi .tile-value { font-size: 16px; }
+  .tile.primary .tile-value { color: #fff; }
+
+  /* ---------- table ---------- */
+  table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); }
+  thead tr { background: var(--accent); }
+  th {
+    background: transparent;
+    color: #fff;
+    font-size: 13.5px;
+    font-weight: 700;
+    padding: 11px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  td {
+    font-size: 14px;
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.45;
+  }
+  tbody tr:nth-child(even) td { background: var(--stripe); }
+  tbody tr:nth-child(odd) td { background: #fff; }
+  tbody tr:last-child td { border-bottom: none; }
+  tfoot td { background: #FFEFC2; font-weight: 800; border-top: 2px solid var(--gold); border-bottom: none; }
+
+  .a-left { text-align: left; }
+  .a-center { text-align: center; }
+  .a-right { text-align: right; }
+
+  td.name { font-weight: 700; }
+  td.total { color: var(--pink); font-weight: 800; }
+  td.time { color: var(--ink-soft); }
+  td.wrap { white-space: normal; word-break: break-all; }
+  td.empty { color: var(--muted); text-align: center; padding: 22px 8px; }
+
+  .t-up { color: var(--up); }
+  .t-down { color: var(--down); }
+  .t-strong { font-weight: 800; }
+  .t-muted { color: var(--muted); }
+
+  .name-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank {
+    flex-shrink: 0;
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11.5px; font-weight: 800;
+    color: var(--muted);
+    background: #F5EBCF;
+  }
+  .rank.r1 { color: #fff; background: linear-gradient(135deg, #FFD54F, #FFA500); box-shadow: 0 2px 6px rgba(255, 165, 0, 0.45); }
+  .rank.r2 { color: #fff; background: linear-gradient(135deg, #D5DAE1, #9AA3AF); }
+  .rank.r3 { color: #fff; background: linear-gradient(135deg, #EDB07F, #C27A45); }
+
+  .pill { display: inline-block; font-size: 12.5px; font-weight: 700; padding: 2px 11px; border-radius: 30px; }
+  .pill-live { background: var(--pink); color: #fff; box-shadow: 0 2px 6px rgba(249, 114, 154, 0.35); }
+  .pill-idle { background: #F1ECE0; color: var(--muted); }
+
+  /* ---------- card sections ---------- */
+  .section + .section { margin-top: 14px; }
+  .section-title { font-size: 14px; font-weight: 800; color: var(--pink); margin-bottom: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .grid .tile { flex: none; }
+  .grid .tile.primary { grid-column: 1 / -1; }
+
+  /* ---------- foot ---------- */
+  .foot { display: flex; justify-content: space-between; font-size: 12px; color: #b9a77f; padding: 10px 8px 0; }
+</style>
+</head>
+<body>
+<main id="canvas" class="canvas">
+{% block content %}{% endblock %}
+  <footer class="foot">
+    <span>生成时间：{{ rendered_at }}</span>
+    <span>{{ footer_text }}</span>
+  </footer>
+</main>
+</body>
+</html>

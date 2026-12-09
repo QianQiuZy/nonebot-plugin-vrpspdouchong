@@ -305,7 +305,7 @@ async def _handle_douchong(
     update_period_live_duration(data_list, period)
 
     try:
-        images = render_table_images(
+        images = await render_table_images(
             title,
             data_list,
             period_display,
@@ -394,7 +394,7 @@ async def _handle_douchong_brawl(
     update_period_live_duration(data_list, period)
 
     try:
-        images = render_table_images(
+        images = await render_table_images(
             title,
             data_list,
             period_display,

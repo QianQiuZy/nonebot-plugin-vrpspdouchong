@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -12,10 +11,16 @@ import httpx
 
 from ..api_client import create_client
 from ..api_client import get as api_get
-from ..toolkit import Color, PicGenerator, timestamp_format
+from ..render import Cell, Column, Stat, StatGroup, TablePage, render_table
 
 DAILY_HEADERS: Final = ("主播名称", "舰长", "SC", "礼物", "总计")
-_DAILY_COL_WIDTHS: Final = (480, 200, 200, 200, 200)
+_DAILY_COLUMNS: Final = (
+    Column("主播名称", 240, "left", "name"),
+    Column("舰长", 110),
+    Column("SC", 110),
+    Column("礼物", 110),
+    Column("总计", 120, kind="total"),
+)
 _DAY_RE: Final = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 
 
@@ -137,66 +142,58 @@ async def fetch_daily_data(
     return sorted(rows, key=lambda row: row.total, reverse=True)
 
 
-def render_daily_table_image(
+def build_daily_page(
+    *,
+    title: str,
+    day_code: str,
+    rows: Sequence[DailyGiftRow | None],
+    query_source_text: str,
+) -> TablePage:
+    """Build the daily ranking using exactly the five requested columns."""
+    valid_rows = sorted((row for row in rows if row is not None), key=lambda row: row.total, reverse=True)
+    guard = sum(row.guard for row in valid_rows)
+    super_chat = sum(row.super_chat for row in valid_rows)
+    gift = sum(row.gift for row in valid_rows)
+    total = guard + super_chat + gift
+    day_display = f"{day_code[:4]}-{day_code[4:6]}-{day_code[6:]}"
+    return TablePage(
+        title=f"{title} {day_display}",
+        tag="日榜",
+        meta=(query_source_text,),
+        overview=(
+            StatGroup("总计", (Stat("", f"{total:.1f}"),), primary=True),
+            StatGroup("收入构成", (
+                Stat("舰长", f"{guard:.1f}"),
+                Stat("SC", f"{super_chat:.1f}"),
+                Stat("礼物", f"{gift:.1f}"),
+            )),
+        ),
+        columns=_DAILY_COLUMNS,
+        rows=[
+            [
+                Cell(row.anchor_name),
+                Cell(f"{row.guard:.1f}"),
+                Cell(f"{row.super_chat:.1f}"),
+                Cell(f"{row.gift:.1f}"),
+                Cell(f"{row.total:.1f}"),
+            ]
+            for row in valid_rows
+        ],
+        total_row=("合计", f"{guard:.1f}", f"{super_chat:.1f}", f"{gift:.1f}", f"{total:.1f}"),
+        ranked=True,
+    )
+
+
+async def render_daily_table_image(
     *,
     title: str,
     day_code: str,
     rows: Sequence[DailyGiftRow | None],
     query_source_text: str,
 ) -> str:
-    """Render the daily ranking using exactly the five requested columns."""
-    valid_rows = [row for row in rows if row is not None]
-    valid_rows.sort(key=lambda row: row.total, reverse=True)
-    table_width = sum(_DAILY_COL_WIDTHS) + 40
-    row_height = 60
-    header_height = 190
-    table_height = row_height * (max(1, len(valid_rows)) + 2) + 40
-    canvas_height = header_height + table_height
-
-    pic = PicGenerator(table_width, canvas_height)
-    pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, table_width, canvas_height, 0, Color.WHITE)
-    day_display = f"{day_code[:4]}-{day_code[4:6]}-{day_code[6:]}"
-    pic.set_pos(20, 30).draw_text(f"{title} {day_display}", Color.BLACK)
-    pic.set_pos(20, 90).draw_text(query_source_text, Color.GRAY)
-    pic.set_pos(20, 120).draw_text(
-        f"查询时间：{timestamp_format(int(time.time()), '%Y-%m-%d %H:%M:%S')}",
-        Color.GRAY,
+    return await render_table(
+        build_daily_page(title=title, day_code=day_code, rows=rows, query_source_text=query_source_text)
     )
-
-    origin_x = 20
-    cur_y = header_height
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.DEEPSKYBLUE)
-    cur_x = origin_x + 10
-    for width, header in zip(_DAILY_COL_WIDTHS, DAILY_HEADERS):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(header, Color.WHITE)
-        cur_x += width
-    cur_y += row_height
-
-    totals = [0.0, 0.0, 0.0]
-    for index, row in enumerate(valid_rows):
-        totals[0] += row.guard
-        totals[1] += row.super_chat
-        totals[2] += row.gift
-        background = Color.LIGHTGRAY if index % 2 == 0 else Color.WHITE
-        pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, background)
-        cells = [row.anchor_name, f"{row.guard:.1f}", f"{row.super_chat:.1f}", f"{row.gift:.1f}", f"{row.total:.1f}"]
-        cur_x = origin_x + 10
-        for width, cell in zip(_DAILY_COL_WIDTHS, cells):
-            pic.set_pos(cur_x, cur_y + 18).draw_text(cell, Color.BLACK)
-            cur_x += width
-        cur_y += row_height
-
-    total_sum = sum(totals)
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.LIGHTGRAY)
-    total_cells = ["合计", f"{totals[0]:.1f}", f"{totals[1]:.1f}", f"{totals[2]:.1f}", f"{total_sum:.1f}"]
-    cur_x = origin_x + 10
-    for width, cell in zip(_DAILY_COL_WIDTHS, total_cells):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(cell, Color.BLACK)
-        cur_x += width
-
-    pic.set_pos(table_width - 220, canvas_height - 40).draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-    pic.crop_and_paste_bottom()
-    return pic.base64()
 
 
 async def build_daily_image(
@@ -212,7 +209,7 @@ async def build_daily_image(
         rows = await fetch_daily_data(client, api_base, day_code)
     if not rows:
         return None
-    return render_daily_table_image(
+    return await render_daily_table_image(
         title=title,
         day_code=day_code,
         rows=rows,
@@ -236,7 +233,7 @@ async def build_brawl_daily_image(
     rows = vr_rows + psp_rows
     if not rows:
         return None
-    return render_daily_table_image(
+    return await render_daily_table_image(
         title=title,
         day_code=day_code,
         rows=rows,

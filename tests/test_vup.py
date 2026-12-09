@@ -54,7 +54,7 @@ def test_vup_douchong_supports_existing_periods(monkeypatch, period):
     daily = AsyncMock(return_value="png")
     monkeypatch.setattr(douchong, "fetch_period_data", fetch)
     monkeypatch.setattr(douchong, "build_daily_image", daily)
-    monkeypatch.setattr(douchong, "render_table_images", lambda *a, **k: ["png"])
+    monkeypatch.setattr(douchong, "render_table_images", AsyncMock(return_value=["png"]))
     monkeypatch.setattr(douchong, "send_douchong_images", AsyncMock())
 
     async def run():
@@ -133,7 +133,7 @@ def test_brawl_douchong_remains_vr_psp_only(monkeypatch, period):
     daily = AsyncMock(return_value="png")
     monkeypatch.setattr(douchong, "fetch_period_data", fetch)
     monkeypatch.setattr(douchong, "build_brawl_daily_image", daily)
-    monkeypatch.setattr(douchong, "render_table_images", lambda *a, **k: ["png"])
+    monkeypatch.setattr(douchong, "render_table_images", AsyncMock(return_value=["png"]))
     monkeypatch.setattr(douchong, "send_douchong_images", AsyncMock())
     anyio.run(douchong._handle_douchong_brawl, None, EVENT, Message(period))
     if period == "20261106":
@@ -154,7 +154,7 @@ def test_brawl_live_list_remains_vr_psp_only(monkeypatch):
 
     monkeypatch.setattr(live_list, "api_get", get)
     monkeypatch.setattr(live_list, "finish_message", AsyncMock())
-    monkeypatch.setattr(live_list, "_render_live_list_image", lambda *a: "png")
+    monkeypatch.setattr(live_list, "_render_live_list_image", AsyncMock(return_value="png"))
     anyio.run(live_list.大乱斗开播.handlers[0].call, EVENT)
     assert set(calls) == {
         f"{live_list.cfg.vr_gift_api_base}?light=1",

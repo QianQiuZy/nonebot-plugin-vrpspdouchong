@@ -1,0 +1,16 @@
+  <header class="head">
+    <div class="title-row">
+      <span class="title-mark"></span>
+      <h1>{{ title }}</h1>
+{% if tag %}
+      <span class="tag">{{ tag }}</span>
+{% endif %}
+    </div>
+{% if meta %}
+    <ul class="meta">
+{% for item in meta %}
+      <li>{{ item }}</li>
+{% endfor %}
+    </ul>
+{% endif %}
+  </header>

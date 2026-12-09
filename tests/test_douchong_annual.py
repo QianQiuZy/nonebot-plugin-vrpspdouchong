@@ -1,6 +1,6 @@
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import anyio
 import httpx
@@ -37,7 +37,7 @@ def test_annual_command_fetches_one_year_per_source(monkeypatch, source, year):
         calls.append(httpx.Request("GET", url, params=params).url)
         return httpx.Response(200, json=[row])
 
-    draw = Mock(return_value=["png"])
+    draw = AsyncMock(return_value=["png"])
     send = AsyncMock()
     monkeypatch.setattr(douchong, "current_month_code", lambda: "202601")
     monkeypatch.setattr(douchong, "api_get", get)
@@ -61,7 +61,7 @@ def test_brawl_annual_requests_vr_and_psp_only(monkeypatch):
         calls.append(httpx.Request("GET", url, params=params).url)
         return httpx.Response(200, json=[{"anchor_name": "主播", "gift": 4}])
 
-    draw = Mock(return_value=["png"])
+    draw = AsyncMock(return_value=["png"])
     monkeypatch.setattr(douchong, "current_month_code", lambda: "202601")
     monkeypatch.setattr(douchong, "api_get", get)
     monkeypatch.setattr(douchong, "render_table_images", draw)

@@ -1,27 +1,52 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Final
 
-from ..toolkit import Color
-from .table_render import Cell, TableRender, render_table_image
+from ..render import Cell, Column, Stat, StatGroup, TablePage, render_table, signed_tone
 
 PRIMARY_TABLE_HEADERS: Final = (
     "主播名称", "总计", "粉丝数", "直播状态", "直播时间", "时薪", "有效天",
     "盲盒数", "盲盒盈亏", "礼物", "SC", "上舰",
 )
-_PRIMARY_WIDTHS: Final = (300, 220, 140, 150, 200, 180, 100, 100, 130, 180, 180, 180)
-_GUARD_COLUMNS: Final = (("guard_1", "舰长", 90), ("guard_2", "提督", 90), ("guard_3", "总督", 90))
+_GUARD_COLUMNS: Final = (("guard_1", "舰长"), ("guard_2", "提督"), ("guard_3", "总督"))
 _SECONDARY_FIXED_HEADERS: Final = ("粉丝团", "月付费数")
-_SECONDARY_FIXED_WIDTHS: Final = (120, 140)
 _TOP_HEADERS: Final = ("top1", "top5", "top10", "top1%")
 _TOP_FIELDS: Final = ("top1", "top5", "top10", "top1_percent")
-_TOP_WIDTHS: Final = (110, 110, 110, 110)
 _DANMAKU_COUNT_HEADERS: Final = ("弹幕总数", "表情包数")
-_DANMAKU_COUNT_WIDTHS: Final = (140, 140)
 _DANMAKU_ROLE_HEADERS: Final = ("普通弹幕", "舰长弹幕", "提督弹幕", "总督弹幕")
 _DANMAKU_ROLE_FIELDS: Final = ("normal", "captain", "admiral", "governor")
 _DANMAKU_FIELDS: Final = ("total", "emoticon", *_DANMAKU_ROLE_FIELDS)
-_DANMAKU_ROLE_WIDTHS: Final = (140, 140, 140, 140)
+_ARCHIVE_NOTE: Final = "数据为每月1号开始统计，月底归档。"
+
+# CSS px width, alignment and cell style for every header used by the three boards.
+_COLUMN_SPECS: Final[dict[str, Column]] = {
+    "主播名称": Column("主播名称", 200, "left", "name"),
+    "总计": Column("总计", 110, kind="total"),
+    "粉丝数": Column("粉丝数", 80),
+    "直播状态": Column("直播状态", 92, "center"),
+    "直播时间": Column("直播时间", 92),
+    "时薪": Column("时薪", 90),
+    "有效天": Column("有效天", 66),
+    "盲盒数": Column("盲盒数", 70),
+    "盲盒盈亏": Column("盲盒盈亏", 88),
+    "礼物": Column("礼物", 104),
+    "SC": Column("SC", 96),
+    "上舰": Column("上舰", 104),
+    "舰长": Column("舰长", 66),
+    "提督": Column("提督", 66),
+    "总督": Column("总督", 66),
+    "粉丝团": Column("粉丝团", 76),
+    "月付费数": Column("月付费数", 86),
+    "弹幕总数": Column("弹幕总数", 90),
+    "表情包数": Column("表情包数", 86),
+    **{header: Column(header, 86) for header in _DANMAKU_ROLE_HEADERS},
+    **{header: Column(header, 76) for header in _TOP_HEADERS},
+}
+
+
+def _columns(headers: tuple[str, ...]) -> tuple[Column, ...]:
+    return tuple(_COLUMN_SPECS[header] for header in headers)
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
@@ -90,12 +115,6 @@ def build_primary_headers(*, show_live_status: bool = True) -> tuple[str, ...]:
     return PRIMARY_TABLE_HEADERS[:3] + PRIMARY_TABLE_HEADERS[4:]
 
 
-def _primary_widths(*, show_live_status: bool) -> tuple[int, ...]:
-    if show_live_status:
-        return _PRIMARY_WIDTHS
-    return _PRIMARY_WIDTHS[:3] + _PRIMARY_WIDTHS[4:]
-
-
 def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -143,7 +162,7 @@ def _has_danmaku_activity(row: dict[str, Any]) -> bool:
 def _visible_guard_fields(data_list: list[dict[str, Any]]) -> tuple[str, ...]:
     return tuple(
         field
-        for field, _header, _width in _GUARD_COLUMNS
+        for field, _header in _GUARD_COLUMNS
         if any(row.get(field) is not None for row in data_list)
     )
 
@@ -168,7 +187,7 @@ def build_secondary_headers(
 ) -> tuple[str, ...]:
     guard_fields = _visible_guard_fields(data_list)
     headers = ["主播名称"]
-    headers.extend(header for field, header, _width in _GUARD_COLUMNS if field in guard_fields)
+    headers.extend(header for field, header in _GUARD_COLUMNS if field in guard_fields)
     headers.extend(_SECONDARY_FIXED_HEADERS)
     if not show_monthly_details:
         return tuple(headers)
@@ -188,33 +207,66 @@ def _prepared_rows(data_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(prepared, key=lambda row: _to_float(row.get("total")), reverse=True)
 
 
+@dataclass(frozen=True, slots=True)
+class _PrimaryTotals:
+    duration: str
+    box_count: int
+    box_profit: float
+    gift: float
+    super_chat: float
+    guard: float
+
+    @property
+    def total(self) -> float:
+        return self.gift + self.super_chat + self.guard
+
+
+def _primary_totals(data_list: list[dict[str, Any]]) -> _PrimaryTotals:
+    total_seconds = sum(_duration_to_seconds(row.get("live_duration", "00:00:00")) for row in data_list)
+    return _PrimaryTotals(
+        duration=_seconds_to_duration(total_seconds),
+        box_count=sum(_to_int(row.get("blind_box_count")) for row in data_list),
+        box_profit=sum(_to_float(row.get("blind_box_profit")) for row in data_list),
+        gift=sum(_to_float(row.get("gift")) for row in data_list),
+        super_chat=sum(_to_float(row.get("super_chat")) for row in data_list),
+        guard=sum(_to_float(row.get("guard")) for row in data_list),
+    )
+
+
 def build_primary_total_row(
     data_list: list[dict[str, Any]],
     *,
     show_live_status: bool = True,
 ) -> tuple[str, ...]:
-    total_seconds = sum(_duration_to_seconds(row.get("live_duration", "00:00:00")) for row in data_list)
-    total_box_count = sum(_to_int(row.get("blind_box_count")) for row in data_list)
-    total_box_profit = sum(_to_float(row.get("blind_box_profit")) for row in data_list)
-    total_gift = sum(_to_float(row.get("gift")) for row in data_list)
-    total_sc = sum(_to_float(row.get("super_chat")) for row in data_list)
-    total_guard = sum(_to_float(row.get("guard")) for row in data_list)
-    total = total_gift + total_sc + total_guard
-    duration = _seconds_to_duration(total_seconds)
-    cells = ["合计", f"{total:.1f}", ""]
+    totals = _primary_totals(data_list)
+    cells = ["合计", f"{totals.total:.1f}", ""]
     if show_live_status:
         cells.append("")
     cells.extend([
-        format_duration(duration),
-        format_hourly_rate(total, duration),
+        format_duration(totals.duration),
+        format_hourly_rate(totals.total, totals.duration),
         "",
-        str(total_box_count),
-        f"{total_box_profit:.1f}",
-        f"{total_gift:.1f}",
-        f"{total_sc:.1f}",
-        f"{total_guard:.1f}",
+        str(totals.box_count),
+        f"{totals.box_profit:.1f}",
+        f"{totals.gift:.1f}",
+        f"{totals.super_chat:.1f}",
+        f"{totals.guard:.1f}",
     ])
     return tuple(cells)
+
+
+def _primary_overview(data_list: list[dict[str, Any]]) -> tuple[StatGroup, ...]:
+    totals = _primary_totals(data_list)
+    return (
+        StatGroup("总计", (Stat("", f"{totals.total:.1f}"),), primary=True),
+        StatGroup("收入构成", (
+            Stat("礼物", f"{totals.gift:.1f}"),
+            Stat("SC", f"{totals.super_chat:.1f}"),
+            Stat("上舰", f"{totals.guard:.1f}"),
+        )),
+        StatGroup("直播时间", (Stat("", format_duration(totals.duration)),)),
+        StatGroup("时薪", (Stat("", format_hourly_rate(totals.total, totals.duration)),)),
+    )
 
 
 def _primary_rows(
@@ -225,22 +277,23 @@ def _primary_rows(
     rows: list[list[Cell]] = []
     for row in data_list:
         is_live = _to_int(row.get("status")) == 1
-        cells: list[Cell] = [
-            (str(row.get("anchor_name", "")), Color.BLACK),
-            (f"{_to_float(row.get('total')):.1f}", Color.BLACK),
-            (str(row.get("fans_fmt", "0")), Color.BLACK),
+        box_profit = _to_float(row.get("blind_box_profit"))
+        cells = [
+            Cell(str(row.get("anchor_name", ""))),
+            Cell(f"{_to_float(row.get('total')):.1f}"),
+            Cell(str(row.get("fans_fmt", "0"))),
         ]
         if show_live_status:
-            cells.append(("直播中" if is_live else "未开播", Color.DEEPSKYBLUE if is_live else Color.BLACK))
+            cells.append(Cell("直播中", "live") if is_live else Cell("未开播", "idle"))
         cells.extend([
-            (str(row.get("duration_fmt", "")), Color.BLACK),
-            (format_hourly_rate(row.get("total"), row.get("live_duration")), Color.BLACK),
-            (str(row.get("effective_days", "")), Color.BLACK),
-            (format_count(row.get("blind_box_count")), Color.BLACK),
-            (f"{_to_float(row.get('blind_box_profit')):.1f}", Color.BLACK),
-            (f"{_to_float(row.get('gift')):.1f}", Color.BLACK),
-            (f"{_to_float(row.get('super_chat')):.1f}", Color.BLACK),
-            (f"{_to_float(row.get('guard')):.1f}", Color.BLACK),
+            Cell(str(row.get("duration_fmt", ""))),
+            Cell(format_hourly_rate(row.get("total"), row.get("live_duration"))),
+            Cell(str(row.get("effective_days", ""))),
+            Cell(format_count(row.get("blind_box_count"))),
+            Cell(f"{box_profit:.1f}", signed_tone(box_profit)),
+            Cell(f"{_to_float(row.get('gift')):.1f}"),
+            Cell(f"{_to_float(row.get('super_chat')):.1f}"),
+            Cell(f"{_to_float(row.get('guard')):.1f}"),
         ])
         rows.append(cells)
     return rows
@@ -270,17 +323,78 @@ def _secondary_rows(
 ) -> list[list[Cell]]:
     rows: list[list[Cell]] = []
     for row in data_list:
-        cells = [str(row.get("anchor_name", ""))]
-        cells.extend(format_count(row.get(field)) for field in guard_fields)
-        cells.extend((format_count(row.get("fans_count")), str(_to_int(row.get("payer_count")))))
+        texts = [str(row.get("anchor_name", ""))]
+        texts.extend(format_count(row.get(field)) for field in guard_fields)
+        texts.extend((format_count(row.get("fans_count")), str(_to_int(row.get("payer_count")))))
         if show_whales:
             whale = _whale_dependency(row)
-            cells.extend(format_dependency_ratio(whale.get(field)) for field in _TOP_FIELDS)
-        rows.append([(cell, Color.BLACK) for cell in cells])
+            texts.extend(format_dependency_ratio(whale.get(field)) for field in _TOP_FIELDS)
+        rows.append([Cell(text) for text in texts])
     return rows
 
 
-def render_table_images(
+def build_table_pages(
+    title: str,
+    data_list: list[dict[str, Any]],
+    period_display: str,
+    query_source_text: str,
+    *,
+    show_monthly_details: bool,
+    show_live_status: bool = True,
+) -> list[TablePage]:
+    """Build the 1-3 ranking boards (流水概览 / 用户结构 / 弹幕情况) without rendering."""
+    prepared = _prepared_rows(data_list)
+    meta = (query_source_text, f"统计周期：{period_display}", _ARCHIVE_NOTE)
+    primary = TablePage(
+        title=title,
+        tag="流水概览",
+        meta=meta,
+        overview=_primary_overview(prepared),
+        columns=_columns(build_primary_headers(show_live_status=show_live_status)),
+        rows=_primary_rows(prepared, show_live_status=show_live_status),
+        total_row=build_primary_total_row(prepared, show_live_status=show_live_status),
+        ranked=True,
+    )
+    if not show_monthly_details:
+        return [primary]
+
+    show_whales = has_whale_dependency_data(prepared)
+    if not show_whales and not has_danmaku_data(prepared):
+        return [primary]
+
+    guard_fields = _visible_guard_fields(prepared)
+    secondary = TablePage(
+        title=title,
+        tag="用户结构",
+        meta=meta,
+        columns=_columns(build_secondary_headers(prepared, show_monthly_details=show_monthly_details)),
+        rows=_secondary_rows(prepared, guard_fields, show_whales=show_whales),
+        ranked=True,
+    )
+    if not any(_has_danmaku_activity(row) for row in prepared):
+        return [primary, secondary]
+
+    show_roles = has_danmaku_role_data(prepared)
+    role_headers = _DANMAKU_ROLE_HEADERS if show_roles else ()
+    danmaku = TablePage(
+        title=title,
+        tag="弹幕情况",
+        meta=meta,
+        columns=_columns(("主播名称", *_DANMAKU_COUNT_HEADERS, *role_headers, *_TOP_HEADERS)),
+        rows=[
+            [Cell(text) for text in (str(row.get("anchor_name", "")), *_danmaku_cells(row, show_roles=show_roles))]
+            for row in prepared
+        ],
+        ranked=True,
+    )
+    return [primary, secondary, danmaku]
+
+
+async def render_table_image(page: TablePage) -> str:
+    return await render_table(page)
+
+
+async def render_table_images(
     title: str,
     data_list: list[dict[str, Any]],
     period_display: str,
@@ -289,56 +403,12 @@ def render_table_images(
     show_monthly_details: bool,
     show_live_status: bool = True,
 ) -> list[str]:
-    prepared = _prepared_rows(data_list)
-    primary_image = render_table_image(TableRender(
-        title=f"{title}（流水概览）",
-        period_display=period_display,
-        query_source_text=query_source_text,
-        headers=build_primary_headers(show_live_status=show_live_status),
-        widths=_primary_widths(show_live_status=show_live_status),
-        rows=_primary_rows(prepared, show_live_status=show_live_status),
-        total_row=build_primary_total_row(prepared, show_live_status=show_live_status),
-    ))
-    if not show_monthly_details:
-        return [primary_image]
-
-    show_whales = has_whale_dependency_data(prepared)
-    if not show_whales and not has_danmaku_data(prepared):
-        return [primary_image]
-
-    guard_fields = _visible_guard_fields(prepared)
-    secondary_headers = build_secondary_headers(prepared, show_monthly_details=show_monthly_details)
-    secondary_widths = [300]
-    secondary_widths.extend(width for field, _header, width in _GUARD_COLUMNS if field in guard_fields)
-    secondary_widths.extend(_SECONDARY_FIXED_WIDTHS)
-    if show_whales:
-        secondary_widths.extend(_TOP_WIDTHS)
-    secondary_image = render_table_image(TableRender(
-        title=f"{title}（用户结构）",
-        period_display=period_display,
-        query_source_text=query_source_text,
-        headers=secondary_headers,
-        widths=tuple(secondary_widths),
-        rows=_secondary_rows(prepared, guard_fields, show_whales=show_whales),
-        total_row=None,
-    ))
-    if not any(_has_danmaku_activity(row) for row in prepared):
-        return [primary_image, secondary_image]
-
-    show_roles = has_danmaku_role_data(prepared)
-    role_headers = _DANMAKU_ROLE_HEADERS if show_roles else ()
-    role_widths = _DANMAKU_ROLE_WIDTHS if show_roles else ()
-    danmaku_rows = []
-    for row in prepared:
-        cells = [str(row.get("anchor_name", "")), *_danmaku_cells(row, show_roles=show_roles)]
-        danmaku_rows.append([(cell, Color.BLACK) for cell in cells])
-    danmaku_image = render_table_image(TableRender(
-        title=f"{title}（弹幕情况）",
-        period_display=period_display,
-        query_source_text=query_source_text,
-        headers=("主播名称", *_DANMAKU_COUNT_HEADERS, *role_headers, *_TOP_HEADERS),
-        widths=(300, *_DANMAKU_COUNT_WIDTHS, *role_widths, *_TOP_WIDTHS),
-        rows=danmaku_rows,
-        total_row=None,
-    ))
-    return [primary_image, secondary_image, danmaku_image]
+    pages = build_table_pages(
+        title,
+        data_list,
+        period_display,
+        query_source_text,
+        show_monthly_details=show_monthly_details,
+        show_live_status=show_live_status,
+    )
+    return [await render_table_image(page) for page in pages]

@@ -1,0 +1,15 @@
+{% macro tile(group, extra_class="") %}
+    <div class="tile{% if group.primary %} primary{% endif %}{% if group.stats|length > 1 %} wide{% endif %} {{ extra_class }}">
+      <div class="tile-title">{{ group.title }}</div>
+      <div class="tile-stats{% if group.stats|length > 1 %} multi{% endif %}">
+{% for stat in group.stats %}
+        <div class="tile-stat">
+{% if stat.label %}
+          <div class="tile-label">{{ stat.label }}</div>
+{% endif %}
+          <div class="tile-value{% if stat.tone %} t-{{ stat.tone }}{% endif %}">{{ stat.value }}</div>
+        </div>
+{% endfor %}
+      </div>
+    </div>
+{% endmacro %}

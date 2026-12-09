@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime
-import time
 import asyncio
 from typing import Any, Dict, List
 
@@ -14,9 +13,17 @@ from ..api_client import create_client
 from ..api_client import get as api_get
 from ..config import Config
 from ..message_sender import finish as finish_message
-from ..toolkit import PicGenerator, Color, timestamp_format
+from ..render import Cell, Column, TablePage, render_table
 
 cfg = get_plugin_config(Config)
+
+_LIVE_LIST_COLUMNS = (
+    Column("开播时间", 170, "left", "time"),
+    Column("主播名称", 180, "left", "name"),
+    Column("已开播时长", 108, "center"),
+    Column("即时同接", 92),
+    Column("直播标题", 360, "left"),
+)
 
 # VR开播：支持 /VR开播 /vr开播
 VR开播 = on_command(
@@ -85,32 +92,32 @@ def _calc_live_duration_hms(live_time_str: str) -> str:
         return "00:00:00"
 
 
-def _limit_text_by_px(pic: PicGenerator, text: str, max_px: int) -> str:
+def build_live_list_page(title: str, live_list: List[Dict[str, Any]], query_source_text: str) -> TablePage:
     """
-    按像素宽度裁剪，避免标题溢出（依赖 toolkit 的 fallback 量宽逻辑）
+    列：开播时间、主播名称、已开播时长、即时同接、直播标题
+    排序：live_time 降序（已在上层处理）；过长的直播标题由 CSS 省略号裁剪。
     """
-    text = _safe_str(text)
-    if not text:
-        return ""
+    rows = []
+    for d in live_list:
+        live_time_val = _safe_str(d.get("live_time", "0000-00-00 00:00:00"))
+        rows.append([
+            Cell(live_time_val),
+            Cell(_safe_str(d.get("anchor_name", ""))),
+            Cell(_calc_live_duration_hms(live_time_val)),
+            Cell(str(_to_int(d.get("current_concurrency", 0)))),
+            Cell(_safe_str(d.get("title", ""))),
+        ])
+    return TablePage(
+        title=title,
+        tag=f"{len(live_list)} 人直播中",
+        meta=(query_source_text, "仅列出当前正在直播的房间"),
+        columns=_LIVE_LIST_COLUMNS,
+        rows=rows,
+    )
 
-    # 允许调用内部量宽（你当前 toolkit 已实现）
-    measure = getattr(pic, "_measure_with_fallback", None)
-    if not callable(measure):
-        return text  # 无量宽能力就不裁剪
 
-    if measure(text) <= max_px:
-        return text
-
-    suffix = "..."
-    suf_w = measure(suffix)
-    # 逐字裁剪（标题一般不长；性能足够）
-    acc = []
-    for ch in text:
-        acc.append(ch)
-        if measure("".join(acc)) + suf_w > max_px:
-            acc.pop()
-            break
-    return "".join(acc) + suffix
+async def _render_live_list_image(title: str, live_list: List[Dict[str, Any]], query_source_text: str) -> str:
+    return await render_table(build_live_list_page(title, live_list, query_source_text))
 
 
 async def _fetch_json_list(url: str) -> List[Dict[str, Any]]:
@@ -121,93 +128,6 @@ async def _fetch_json_list(url: str) -> List[Dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("接口返回异常：非列表结构")
     return [d for d in data if isinstance(d, dict)]
-
-
-def _render_live_list_image(title: str, live_list: List[Dict[str, Any]], query_source_text: str) -> str:
-    """
-    表头：title + 当前时间
-    列：开播时间、主播名称、已开播时长、即时同接、直播标题
-    排序：live_time 降序（已在上层处理）
-    """
-    # ---------- 表格参数 ----------
-    row_height = 60
-    col_widths = [350, 300, 200, 150, 600]
-    headers = ["开播时间", "主播名称", "已开播时长", "即时同接", "直播标题"]
-
-    table_width = sum(col_widths) + 40
-    table_height = row_height * (len(live_list) + 1) + 40
-    canvas_width = table_width
-    canvas_height = table_height + 170
-
-    pic = PicGenerator(canvas_width, canvas_height)
-    pic.set_pos(0, 0).draw_rounded_rectangle(0, 0, canvas_width, canvas_height, 0, Color.WHITE)
-
-    # ---------- 标题与时间 ----------
-    LEFT_PADDING = 20
-    TITLE_Y = 30
-    TIME_Y = 90
-    SOURCE_Y = 120
-    NOTE_X_OFFSET = 300
-
-    pic.set_pos(LEFT_PADDING, TITLE_Y).draw_text(title, [Color.BLACK])
-    now_str = timestamp_format(int(time.time()), "%Y-%m-%d %H:%M:%S")
-    pic.set_pos(LEFT_PADDING, TIME_Y).draw_text(now_str, [Color.GRAY])
-    pic.set_pos(LEFT_PADDING + NOTE_X_OFFSET, TIME_Y).draw_text("仅列出当前正在直播的房间", [Color.GRAY])
-    pic.set_pos(LEFT_PADDING, SOURCE_Y).draw_text(query_source_text, [Color.GRAY])
-
-    # ---------- 表格绘制 ----------
-    origin_x = 20
-    origin_y = 170
-    cur_y = origin_y
-
-    # 表头背景
-    pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, Color.DEEPSKYBLUE)
-
-    # 表头文字
-    cur_x = origin_x + 10
-    for w, h in zip(col_widths, headers):
-        pic.set_pos(cur_x, cur_y + 18).draw_text(h, [Color.WHITE])
-        cur_x += w
-
-    # 表体
-    cur_y += row_height
-    for idx, d in enumerate(live_list):
-        bg = Color.LIGHTGRAY if (idx % 2 == 0) else Color.WHITE
-        pic.draw_rounded_rectangle(origin_x, cur_y, table_width - 40, row_height, 0, bg)
-
-        live_time_val = _safe_str(d.get("live_time", "0000-00-00 00:00:00"))
-        anchor_name = _safe_str(d.get("anchor_name", ""))
-        duration_val = _calc_live_duration_hms(live_time_val)
-        current_cc = _to_int(d.get("current_concurrency", 0))
-        live_title = _safe_str(d.get("title", ""))
-
-        # 裁剪直播标题以避免溢出（最大宽度=最后一列宽度-少量 padding）
-        live_title = _limit_text_by_px(pic, live_title, max_px=col_widths[4] - 20)
-
-        cur_x = origin_x + 10
-        pic.set_pos(cur_x, cur_y + 18).draw_text(live_time_val, [Color.BLACK])
-        cur_x += col_widths[0]
-
-        pic.set_pos(cur_x, cur_y + 18).draw_text(anchor_name, [Color.BLACK])
-        cur_x += col_widths[1]
-
-        pic.set_pos(cur_x, cur_y + 18).draw_text(duration_val, [Color.BLACK])
-        cur_x += col_widths[2]
-
-        # NEW: 即时同接
-        pic.set_pos(cur_x, cur_y + 18).draw_text(str(current_cc), [Color.BLACK])
-        cur_x += col_widths[3]
-
-        pic.set_pos(cur_x, cur_y + 18).draw_text(live_title, [Color.BLACK])
-
-        cur_y += row_height
-
-    # 版权
-    pic.set_pos(canvas_width - 220, canvas_height - 40)
-    pic.draw_text_right(0, "Designed by 开发猫", Color.GRAY)
-
-    pic.crop_and_paste_bottom()
-    return pic.base64()
 
 
 async def _handle_live_list(*, api_url: str, title: str, user_id: int, query_source_text: str) -> MessageSegment:
@@ -228,7 +148,7 @@ async def _handle_live_list(*, api_url: str, title: str, user_id: int, query_sou
     live_list.sort(key=lambda d: _safe_str(d.get("live_time", "")), reverse=True)
 
     try:
-        b64 = _render_live_list_image(title, live_list, query_source_text)
+        b64 = await _render_live_list_image(title, live_list, query_source_text)
     except Exception as e:
         logger.exception("render_live_list_image failed")
         return MessageSegment.text(f"生成图片失败：{e}")
@@ -278,7 +198,7 @@ async def _handle_live_list_brawl(
     live_list.sort(key=lambda d: _safe_str(d.get("live_time", "")), reverse=True)
 
     try:
-        b64 = _render_live_list_image(title, live_list, query_source_text)
+        b64 = await _render_live_list_image(title, live_list, query_source_text)
     except Exception as e:
         logger.exception("render_live_list_image failed")
         return MessageSegment.text(f"生成图片失败：{e}")
