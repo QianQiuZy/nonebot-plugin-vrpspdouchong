@@ -4,6 +4,7 @@ import importlib.util
 import struct
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import anyio
 import nonebot
@@ -214,6 +215,22 @@ def test_liushui_card_keeps_duration_and_revenue_fields() -> None:
         ("202609月流水", [("礼物", "1.0"), ("舰长", "2.0"), ("SC", "3.0"), ("总计", "6.0")]),
     ]
     assert "房间号：1" in card.meta and "粉丝数：100" in card.meta
+
+
+def test_new_page_failure_wraps_error_and_releases_document(monkeypatch) -> None:
+    chromium = render._Chromium()
+    context = AsyncMock(spec=render.BrowserContext)
+    disconnect = render.PlaywrightError("Browser disconnected")
+    context.new_page.side_effect = disconnect
+    monkeypatch.setattr(chromium, "_ensure_context", AsyncMock(return_value=context))
+
+    async def run() -> None:
+        with pytest.raises(render.RenderError, match="Browser disconnected") as error:
+            await chromium.screenshot("<p>test</p>", width=200)
+        assert error.value.__cause__ is disconnect
+        assert not chromium._documents
+
+    anyio.run(run)
 
 
 @pytest.fixture(scope="module")

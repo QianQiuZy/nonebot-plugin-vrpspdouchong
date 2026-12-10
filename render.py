@@ -218,8 +218,9 @@ class _Chromium:
         token = uuid4().hex
         async with self._pages:
             self._documents[token] = html
-            page = await context.new_page()
+            page = None
             try:
+                page = await context.new_page()
                 page.set_default_timeout(_RENDER_TIMEOUT_MS)
                 await page.set_viewport_size({"width": width, "height": 200})
                 await page.goto(f"{_ORIGIN}/page/{token}", wait_until="load")
@@ -229,7 +230,8 @@ class _Chromium:
                 raise RenderError(f"页面截图失败：{error.message}") from error
             finally:
                 self._documents.pop(token, None)
-                await page.close()
+                if page is not None:
+                    await page.close()
 
     async def _close_unlocked(self) -> None:
         context, browser, playwright = self._context, self._browser, self._playwright

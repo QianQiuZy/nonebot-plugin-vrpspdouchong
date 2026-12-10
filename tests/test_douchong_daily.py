@@ -3,10 +3,14 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import anyio
 import httpx
 import nonebot
+import pytest
+from nonebot.adapters.onebot.v11 import Message
 
 nonebot.init()
 
@@ -22,6 +26,7 @@ _PACKAGE = importlib.util.module_from_spec(_PACKAGE_SPEC)
 sys.modules[_PACKAGE_NAME] = _PACKAGE
 _PACKAGE_SPEC.loader.exec_module(_PACKAGE)
 
+from nonebot_plugin_vrpspdouchong.commands import douchong
 from nonebot_plugin_vrpspdouchong.commands.douchong_daily import (
     DAILY_HEADERS,
     build_daily_page,
@@ -29,7 +34,23 @@ from nonebot_plugin_vrpspdouchong.commands.douchong_daily import (
     fetch_daily_data,
     normalize_day_arg,
 )
-from nonebot_plugin_vrpspdouchong.render import PAGE_CHROME_WIDTH
+from nonebot_plugin_vrpspdouchong.render import PAGE_CHROME_WIDTH, RenderError
+
+
+@pytest.mark.parametrize("brawl", [False, True], ids=["single", "brawl"])
+def test_daily_command_reports_render_failure(monkeypatch, brawl) -> None:
+    args = (None, SimpleNamespace(user_id=1, group_id=2), Message("20260913"))
+    failure = AsyncMock(side_effect=RenderError("页面截图失败"))
+
+    async def run():
+        if brawl:
+            monkeypatch.setattr(douchong, "build_brawl_daily_image", failure)
+            return await douchong._handle_douchong_brawl(*args)
+        monkeypatch.setattr(douchong, "build_daily_image", failure)
+        return await douchong._handle_douchong(*args, api_base="https://example.test/gift", title="VR斗虫")
+
+    result = anyio.run(run)
+    assert result.data["text"] == "生成图片失败：页面截图失败"
 
 
 def test_normalize_day_arg_accepts_calendar_date() -> None:

@@ -16,6 +16,7 @@ from ..api_client import create_client
 from ..api_client import get as api_get
 from ..config import Config
 from ..message_sender import finish as finish_message, send as send_message
+from ..render import RenderError
 from .douchong_daily import (
     build_brawl_daily_image,
     build_daily_image,
@@ -276,6 +277,8 @@ async def _handle_douchong(
                 query_source_text=build_query_source_text(event),
                 timeout=cfg.vr_http_timeout,
             )
+        except RenderError as e:
+            return MessageSegment.text(f"生成图片失败：{e}")
         except (httpx.HTTPError, OSError, RuntimeError, TypeError, ValueError) as e:
             return MessageSegment.text(f"请求数据失败：{e}")
         if b64 is None:
@@ -352,6 +355,8 @@ async def _handle_douchong_brawl(
                 query_source_text=build_query_source_text(event),
                 timeout=cfg.vr_http_timeout,
             )
+        except RenderError as e:
+            return MessageSegment.text(f"生成图片失败：{e}")
         except (httpx.HTTPError, OSError, RuntimeError, TypeError, ValueError) as e:
             return MessageSegment.text(f"请求数据失败：{e}")
         if b64 is None:
