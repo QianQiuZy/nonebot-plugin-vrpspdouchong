@@ -34,6 +34,7 @@ from ..render import (
     Stat,
     StatGroup,
     TablePage,
+    format_concurrency,
     render_card,
     render_table,
     signed_tone,
@@ -173,6 +174,13 @@ async def query_live_sessions(
 
 
 # ========================= ② 查直播：渲染函数 =========================
+def _session_danmaku_total(record: dict[str, Any]) -> int:
+    danmaku = record.get("danmaku")
+    if not isinstance(danmaku, dict):
+        return 0
+    return _parse_optional_count(danmaku.get("total")) or 0
+
+
 _LIVE_SESSION_COLUMNS = (
     Column("开播时间", 160, "left", "time"),
     Column("下播时间", 160, "left", "time"),
@@ -217,21 +225,7 @@ def build_live_sessions_page(
         end_str = str(s.get("end_time") or "")
         title = str(s.get("title") or "")
 
-        try:
-            danmu = int(s.get("danmaku_count") or 0)
-        except Exception:
-            danmu = 0
-
-        # NEW: 平均同接/最高同接
-        try:
-            avg_cc = int(round(float(s.get("avg_concurrency") or 0)))
-        except Exception:
-            avg_cc = 0
-        try:
-            max_cc = int(s.get("max_concurrency") or 0)
-        except Exception:
-            max_cc = 0
-
+        danmu = _session_danmaku_total(s)
         blind_box_count = int(s.get("blind_box_count") or 0)
         blind_box_profit = float(s.get("blind_box_profit") or 0)
         payer_count = int(s.get("payer_count") or 0)
@@ -260,8 +254,8 @@ def build_live_sessions_page(
                 "end": end_disp,
                 "duration": _sec_to_hms(dur_sec),
                 "danmu": danmu,
-                "avg_cc": avg_cc,   # NEW
-                "max_cc": max_cc,   # NEW
+                "avg_cc": format_concurrency(s.get("avg_concurrency")),
+                "max_cc": format_concurrency(s.get("max_concurrency")),
                 "title": title,
                 "blind_box_count": blind_box_count,
                 "blind_box_profit": blind_box_profit,
@@ -294,8 +288,8 @@ def build_live_sessions_page(
                 Cell(r["end"]),
                 Cell(r["duration"]),
                 Cell(str(r["danmu"])),
-                Cell(str(r["avg_cc"])),
-                Cell(str(r["max_cc"])),
+                Cell(r["avg_cc"]),
+                Cell(r["max_cc"]),
                 Cell(r["title"]),
                 Cell(str(r["blind_box_count"])),
                 Cell(f"{r['blind_box_profit']:.1f}", signed_tone(r["blind_box_profit"])),

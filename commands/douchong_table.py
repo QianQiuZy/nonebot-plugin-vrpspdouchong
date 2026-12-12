@@ -127,20 +127,19 @@ def _danmaku(row: dict[str, Any]) -> dict[str, Any]:
     return _mapping(row.get("danmaku"))
 
 
-def _danmaku_dependency(row: dict[str, Any]) -> dict[str, Any]:
-    return _mapping(row.get("danmaku_dependency"))
-
-
 def has_whale_dependency_data(data_list: list[dict[str, Any]]) -> bool:
     return any(_whale_dependency(row).get("status") in {"live", "archived", "partial"} for row in data_list)
 
 
 def has_danmaku_data(data_list: list[dict[str, Any]]) -> bool:
-    return any(
-        any(_danmaku(row).get(field) is not None for field in _DANMAKU_FIELDS)
-        or any(_danmaku_dependency(row).get(field) is not None for field in _TOP_FIELDS)
-        for row in data_list
-    )
+    for row in data_list:
+        danmaku = _danmaku(row)
+        dependency = _mapping(danmaku.get("dependency"))
+        if any(danmaku.get(field) is not None for field in _DANMAKU_FIELDS):
+            return True
+        if any(dependency.get(field) is not None for field in _TOP_FIELDS):
+            return True
+    return False
 
 
 def has_danmaku_role_data(data_list: list[dict[str, Any]]) -> bool:
@@ -154,8 +153,8 @@ def _has_danmaku_activity(row: dict[str, Any]) -> bool:
     danmaku = _danmaku(row)
     if danmaku.get("total") is not None:
         return _to_int(danmaku["total"]) > 0
-    # 旧数据可能缺少总数，但仍有可单独展示的表情包数量或弹幕前排占比。
-    dependency = _danmaku_dependency(row)
+    # 历史月份可能缺少总数，但仍有可单独展示的表情包数量或弹幕前排占比。
+    dependency = _mapping(danmaku.get("dependency"))
     return _to_int(danmaku.get("emoticon")) > 0 or any(_to_float(dependency.get(field)) > 0 for field in _TOP_FIELDS)
 
 
@@ -306,7 +305,7 @@ def _danmaku_cells(row: dict[str, Any], *, show_roles: bool) -> list[str]:
     if _to_int(total, default=-1) == 0:
         return ["-"] * (len(_DANMAKU_COUNT_HEADERS) + len(role_fields) + len(_TOP_FIELDS))
 
-    dependency = _danmaku_dependency(row)
+    dependency = _mapping(danmaku.get("dependency"))
     return [
         format_count(total),
         format_count(danmaku.get("emoticon")),

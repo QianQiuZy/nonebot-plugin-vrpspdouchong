@@ -13,7 +13,7 @@ from ..api_client import create_client
 from ..api_client import get as api_get
 from ..config import Config
 from ..message_sender import finish as finish_message
-from ..render import Cell, Column, TablePage, render_table
+from ..render import Cell, Column, TablePage, format_concurrency, render_table
 
 cfg = get_plugin_config(Config)
 
@@ -104,7 +104,7 @@ def build_live_list_page(title: str, live_list: List[Dict[str, Any]], query_sour
             Cell(live_time_val),
             Cell(_safe_str(d.get("anchor_name", ""))),
             Cell(_calc_live_duration_hms(live_time_val)),
-            Cell(str(_to_int(d.get("current_concurrency", 0)))),
+            Cell(format_concurrency(d.get("current_concurrency"))),
             Cell(_safe_str(d.get("title", ""))),
         ])
     return TablePage(

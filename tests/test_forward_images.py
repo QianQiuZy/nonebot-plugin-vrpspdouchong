@@ -70,10 +70,10 @@ def test_live_query_commands_request_15m_stats_only_for_details(tmp_path, monkey
         module, "_locate_room_by_anchor",
         AsyncMock(return_value=(base, {"room_id": 123, "anchor_name": "主播A"})),
     )
-    session = {"title": "测试场次"}
+    session = {"title": "测试场次", "danmaku": {"total": 100}}
     expected_url = f"{base}/live_sessions?room_id=123&month=202609"
     if detailed:
-        session["stats_15m"] = [{"bucket_index": 0, "danmaku_count": 42}]
+        session["stats_15m"] = [{"bucket_index": 0, "danmaku": {"total": 42}}]
         expected_url += "&stats_15m=1"
         render = AsyncMock(return_value=[tmp_path / "detail.png"])
         monkeypatch.setattr(live_detail, "render_live_detail_images", render)

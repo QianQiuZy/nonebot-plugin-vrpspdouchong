@@ -120,6 +120,13 @@ def test_live_list_page_keeps_its_five_columns() -> None:
     assert page.meta == ("测试", "仅列出当前正在直播的房间")
 
 
+def test_live_list_distinguishes_expired_and_zero_concurrency() -> None:
+    page = live_list.build_live_list_page(
+        "VR开播", [{"current_concurrency": None}, {"current_concurrency": 0}], "测试",
+    )
+    assert [row[3].text for row in page.rows] == ["-", "0"]
+
+
 def test_live_sessions_page_keeps_columns_and_totals() -> None:
     page = query.build_live_sessions_page(
         anchor_name="主播A",
@@ -129,7 +136,7 @@ def test_live_sessions_page_keeps_columns_and_totals() -> None:
             "start_time": "2026-09-01 20:00:00",
             "end_time": "2026-09-01 22:00:00",
             "title": "测试场次",
-            "danmaku_count": 10,
+            "danmaku": {"total": 10, "user_count": 3},
             "avg_concurrency": 4.6,
             "max_concurrency": 9,
             "blind_box_count": 2,
@@ -155,12 +162,37 @@ def test_live_sessions_page_keeps_columns_and_totals() -> None:
     )
 
 
+def test_session_and_bucket_danmaku_totals_and_missing_values() -> None:
+    records = [
+        {"danmaku": {"total": 12, "user_count": 3}},
+        {"danmaku": {"total": 0}, "avg_concurrency": 0, "max_concurrency": 0},
+        {"danmaku": {"total": 7}},
+        {"danmaku": None},
+        {"danmaku": {"total": "invalid"}},
+    ]
+    args = {"anchor_name": "主播A", "room_id": "1", "month_code": "202609", "query_source_text": "测试"}
+    summary = query.build_live_sessions_page(**args, sessions=records)
+    detail = live_detail.build_session_detail_page(
+        **args, session={"danmaku": {"total": 19}, "stats_15m": records}, session_index=1, total_sessions=1,
+    )
+    assert [row[3].text for row in summary.rows] == ["12", "0", "7", "0", "0"]
+    assert summary.total_row[3] == "19"
+    assert [row[8].text for row in detail.rows] == ["12", "0", "7", "0", "0"]
+    assert _texts(summary)[0][4:6] == _texts(detail)[0][9:11] == ["-", "-"]
+    assert _texts(summary)[1][4:6] == _texts(detail)[1][9:11] == ["0", "0"]
+
+
 def test_live_detail_page_keeps_its_thirteen_columns() -> None:
     page = live_detail.build_session_detail_page(
         anchor_name="主播A",
         room_id="1",
         month_code="202609",
-        session={"start_time": "2026-09-01 20:00:00", "stats_15m": [{"bucket_index": 1, "danmaku_count": 42}]},
+        session={
+            "start_time": "2026-09-01 20:00:00",
+            "danmaku": {"total": 100},
+            "stats_15m": [{"bucket_index": 1, "danmaku": {"total": 42, "user_count": 8},
+                           "avg_concurrency": 4.6, "max_concurrency": 7, "sample_count": 0}],
+        },
         session_index=1,
         total_sessions=2,
         query_source_text="测试",
@@ -169,7 +201,7 @@ def test_live_detail_page_keeps_its_thirteen_columns() -> None:
     assert len(page.headers) == 13
     assert page.tag == "第 1/2 场"
     assert _texts(page)[0][0] == "1"
-    assert _texts(page)[0][8] == "42"
+    assert _texts(page)[0][8:12] == ["42", "5", "7", "0"]
     assert live_detail.build_session_detail_page(
         anchor_name="主播A", room_id="1", month_code="202609", session={},
         session_index=1, total_sessions=1, query_source_text="测试",
@@ -251,7 +283,8 @@ def test_chromium_renders_tables_and_cards_at_the_planned_width(chromium) -> Non
     pages = douchong_table.build_table_pages(
         "VR斗虫",
         [{"anchor_name": "主播A😀", "gift": 1, "guard": 2, "super_chat": 3, "status": 1,
-          "live_duration": "01:00:00", "whale_dependency": {"status": "live", "top1": 0.5}}],
+          "live_duration": "01:00:00", "whale_dependency": {"status": "live", "top1": 0.5},
+          "danmaku": {"total": 10, "dependency": {"status": "live", "top1": 0.2}}}],
         "2026-09",
         "测试",
         show_monthly_details=True,

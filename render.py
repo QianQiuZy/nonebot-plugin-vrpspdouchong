@@ -132,6 +132,16 @@ def cells(*values: str) -> list[Cell]:
     return [Cell(value) for value in values]
 
 
+def format_concurrency(value: float | str | None) -> str:
+    """Keep the integer display, distinguishing absent observations from zero."""
+    if value is None:
+        return "-"
+    try:
+        return str(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return "-"
+
+
 def signed_tone(value: float) -> str:
     if value > 0:
         return "up"

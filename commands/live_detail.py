@@ -11,13 +11,21 @@ from nonebot.log import logger
 from nonebot.params import CommandArg
 
 from ..message_sender import finish as finish_message
-from ..render import Cell, Column, TablePage, render_table, signed_tone
+from ..render import (
+    Cell,
+    Column,
+    TablePage,
+    format_concurrency,
+    render_table,
+    signed_tone,
+)
 from .query import (
     _locate_room_by_anchor,
     _parse_anchor_and_month,
     _save_sc_image_file,
     _sc_image_uri,
     _send_forward_images,
+    _session_danmaku_total,
     build_query_source_text,
     query_live_sessions,
 )
@@ -74,12 +82,6 @@ def _format_duration(session: dict[str, Any]) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
-def _format_optional_count(value: Any) -> str:
-    if value is None or value == "":
-        return "-"
-    return str(_to_int(value))
-
-
 def _format_stat_time(value: Any) -> str:
     text = str(value or "")
     return text or "-"
@@ -115,9 +117,9 @@ def build_session_detail_page(
             Cell(f"{_to_float(stat.get('super_chat')):.1f}"),
             Cell(str(_to_int(stat.get("blind_box_count")))),
             Cell(f"{box_profit:.1f}", signed_tone(box_profit)),
-            Cell(str(_to_int(stat.get("danmaku_count")))),
-            Cell(_format_optional_count(stat.get("avg_concurrency"))),
-            Cell(_format_optional_count(stat.get("max_concurrency"))),
+            Cell(str(_session_danmaku_total(stat))),
+            Cell(format_concurrency(stat.get("avg_concurrency"))),
+            Cell(format_concurrency(stat.get("max_concurrency"))),
             Cell(str(_to_int(stat.get("sample_count")))),
             Cell(str(_to_int(stat.get("payer_count")))),
         ])

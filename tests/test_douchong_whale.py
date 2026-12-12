@@ -50,8 +50,6 @@ def _labels(pages) -> list[tuple[str, str]]:
 def _row(
     whale_dependency: object,
     danmaku: object | None = None,
-    *,
-    danmaku_dependency: object | None = None,
 ) -> dict[str, object]:
     return {
         "anchor_name": "主播A",
@@ -64,7 +62,6 @@ def _row(
         "guard_3": 3,
         "whale_dependency": whale_dependency,
         "danmaku": danmaku,
-        "danmaku_dependency": danmaku_dependency,
     }
 
 
@@ -170,19 +167,37 @@ def test_all_null_danmaku_fields_are_unavailable() -> None:
     assert not has_danmaku_data([row])
 
 
+def test_archived_and_partial_danmaku_ratios_are_independent_of_user_count() -> None:
+    rows = [
+        _row({}, {"total": 100, "user_count": 8, "dependency": {
+            "status": "archived", "top1": 0.12, "top5": 0.33, "top10": 0.66, "top1_percent": 0.25,
+        }}),
+        _row({}, {"total": 80, "user_count": 8, "dependency": {"status": "partial", "top1": None}}),
+    ]
+    pages = build_table_pages("大乱斗斗虫", rows, "2026-09", "测试", show_monthly_details=True)
+    assert [_texts(row[-4:]) for row in pages[2].rows] == [
+        ["12.0%", "33.0%", "66.0%", "25.0%"],
+        ["-"] * 4,
+    ]
+
+
 def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals() -> None:
     whale = {"status": "live", "top1": 0.1, "top5": 0.2, "top10": 0.3, "top1_percent": 0.04}
     dependency = {"status": "live", "top1": 0.12, "top5": 0.33, "top10": 0.66, "top1_percent": 0.25}
     rows = [
         _row(
             whale,
-            {"total": 100, "emoticon": 12, "normal": 70, "captain": 20, "admiral": 10, "governor": 0},
-            danmaku_dependency=dependency,
+            {
+                "total": 100, "emoticon": 12, "normal": 70, "captain": 20, "admiral": 10, "governor": 0,
+                "dependency": dependency,
+            },
         ),
         _row(
             whale,
-            {"total": 0, "emoticon": 0, "normal": 0, "captain": 0, "admiral": 0, "governor": 0},
-            danmaku_dependency=dependency,
+            {
+                "total": 0, "emoticon": 0, "normal": 0, "captain": 0, "admiral": 0, "governor": 0,
+                "dependency": dependency,
+            },
         ),
         _row(whale, {"total": 80, "emoticon": 0}),
         _row(whale, {"total": 50}),
@@ -212,16 +227,16 @@ def test_monthly_danmaku_cells_use_their_own_top_ratios_and_hide_zero_totals() -
 @pytest.mark.parametrize("whale_status", ["live", "unavailable"])
 def test_month_without_danmaku_omits_the_third_image(whale_status) -> None:
     rows = [
-        _row({"status": whale_status}, {"total": "0", "normal": 0}, danmaku_dependency={"top1": 0.5}),
+        _row({"status": whale_status}, {"total": "0", "normal": 0, "dependency": {"top1": 0.5}}),
         _row({"status": whale_status}, {"total": None}),
     ]
     pages = build_table_pages("VR斗虫", rows, "2026-09", "测试", show_monthly_details=True)
     assert _labels(pages) == [("VR斗虫", "流水概览"), ("VR斗虫", "用户结构")]
 
 
-@pytest.mark.parametrize(("counts", "dependency"), [({"emoticon": 2}, None), (None, {"top1": 0.5})])
-def test_partial_archives_with_visible_danmaku_still_have_a_third_image(counts, dependency) -> None:
-    row = _row({}, counts, danmaku_dependency=dependency)
+@pytest.mark.parametrize("danmaku", [{"emoticon": 2}, {"dependency": {"top1": 0.5}}])
+def test_partial_archives_with_visible_danmaku_still_have_a_third_image(danmaku) -> None:
+    row = _row({}, danmaku)
     pages = build_table_pages("VR斗虫", [row], "2026-09", "测试", show_monthly_details=True)
     assert _labels(pages) == [("VR斗虫", "流水概览"), ("VR斗虫", "用户结构"), ("VR斗虫", "弹幕情况")]
 
@@ -305,8 +320,10 @@ def test_monthly_render_splits_the_requested_columns_into_three_images() -> None
             "top10": 0.3,
             "top1_percent": 0.04,
         },
-        {"total": 100, "emoticon": 20, "normal": 70, "captain": 20, "admiral": 8, "governor": 2},
-        danmaku_dependency={"status": "live", "top1": 0.2, "top5": 0.5, "top10": 0.8, "top1_percent": 0.35},
+        {
+            "total": 100, "emoticon": 20, "normal": 70, "captain": 20, "admiral": 8, "governor": 2,
+            "dependency": {"status": "live", "top1": 0.2, "top5": 0.5, "top10": 0.8, "top1_percent": 0.35},
+        },
     )
     row["status"] = 1
     pages = build_table_pages(
@@ -338,6 +355,7 @@ def test_monthly_render_splits_the_requested_columns_into_three_images() -> None
         864 + PAGE_CHROME_WIDTH,
         1024 + PAGE_CHROME_WIDTH,
     ]
+    assert _texts(pages[2].rows[0][-4:]) == ["20.0%", "50.0%", "80.0%", "35.0%"]
     assert all(page.ranked for page in pages)
     primary_row = pages[0].rows[0]
     assert primary_row[PRIMARY_TABLE_HEADERS.index("直播状态")].tone == "live"
